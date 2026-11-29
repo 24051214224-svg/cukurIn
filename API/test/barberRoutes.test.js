@@ -11,6 +11,10 @@ const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
 const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
+const {
   readSeedData,
   seedBarber,
 } = require("../database/seeds/003_seed_barber");
@@ -24,11 +28,11 @@ let transactionCalls;
 const originalQuery = pool.query;
 const originalConnect = pool.connect;
 
-const createToken = (role) =>
-  jwt.sign(
-    { id: "9271c3fb-e0f3-4f82-b830-488594b4eaf3", role },
-    testJwtSecret
-  );
+const createToken = (role) => {
+  const id = "9271c3fb-e0f3-4f82-b830-488594b4eaf3";
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const useMockTransaction = (handler) => {
   transactionHandler = handler;
@@ -54,6 +58,10 @@ beforeEach(() => {
   transactionCalls = [];
   pool.connect = originalConnect;
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

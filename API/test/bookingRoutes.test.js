@@ -10,6 +10,10 @@ process.env.JWT_SECRET = testJwtSecret;
 const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -29,8 +33,10 @@ const serviceId = "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8";
 const bookingId = "4795c0ca-5c0e-4491-975a-b8f6cd6eb99f";
 const secondBookingId = "5795c0ca-5c0e-4491-975a-b8f6cd6eb99f";
 
-const createToken = (role, id = customerId) =>
-  jwt.sign({ id, role }, testJwtSecret);
+const createToken = (role, id = customerId) => {
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const futureStartAt = () => {
   const date = new Date();
@@ -185,6 +191,10 @@ beforeEach(() => {
   transactionCalls = [];
   connectCalls = 0;
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

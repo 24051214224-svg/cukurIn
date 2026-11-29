@@ -10,6 +10,10 @@ process.env.JWT_SECRET = testJwtSecret;
 const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -27,8 +31,10 @@ const barberId = "9271c3fb-e0f3-4f82-b830-488594b4eaf3";
 const bookingId = "4795c0ca-5c0e-4491-975a-b8f6cd6eb99f";
 const reviewId = "5e0e58e8-a7e4-41af-b77e-fc5fe10eb5fe";
 
-const createToken = (role, id = customerId) =>
-  jwt.sign({ id, role }, testJwtSecret);
+const createToken = (role, id = customerId) => {
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const useMockTransaction = (handler) => {
   transactionHandler = handler;
@@ -54,6 +60,10 @@ beforeEach(() => {
   queryHandler = async () => ({ rows: [] });
   pool.connect = originalConnect;
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

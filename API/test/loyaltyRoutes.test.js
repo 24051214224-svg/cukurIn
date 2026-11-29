@@ -16,6 +16,10 @@ const {
   awardCompletedBookingPoints,
   calculateEarnedPoints,
 } = require("../src/services/loyaltyService");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -31,8 +35,10 @@ const otherCustomerId = "20fb6c12-a13b-4a63-a7f3-cfe1b4cde18d";
 const barberId = "77bb602e-22db-41a0-a8e3-1d105010e1d3";
 const bookingId = "4795c0ca-5c0e-4491-975a-b8f6cd6eb99f";
 
-const createToken = (role, id = customerId) =>
-  jwt.sign({ id, role }, testJwtSecret);
+const createToken = (role, id = customerId) => {
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const useMockTransaction = (handler) => {
   transactionHandler = handler;
@@ -57,6 +63,10 @@ beforeEach(() => {
   queryHandler = async () => ({ rows: [] });
   transactionCalls = [];
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

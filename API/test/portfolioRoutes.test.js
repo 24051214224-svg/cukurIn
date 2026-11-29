@@ -11,6 +11,10 @@ const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
 const { portfolioWriteSchema } = require("../src/validators/portfolioValidator");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -55,8 +59,10 @@ test("portfolio image URLs accept only absolute HTTP and HTTPS URLs", () => {
   }
 });
 
-const createToken = (role, id = barberUserId) =>
-  jwt.sign({ id, role }, testJwtSecret);
+const createToken = (role, id = barberUserId) => {
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const portfolio = (overrides = {}) => ({
   id: portfolioId,
@@ -94,6 +100,10 @@ beforeEach(() => {
   queryCalls = [];
   queryHandler = async () => ({ rows: [] });
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

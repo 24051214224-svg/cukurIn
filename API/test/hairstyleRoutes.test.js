@@ -10,6 +10,10 @@ process.env.JWT_SECRET = testJwtSecret;
 const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -18,8 +22,10 @@ let queryCalls;
 const originalQuery = pool.query;
 
 const userId = "00fb6c12-a13b-4a63-a7f3-cfe1b4cde18d";
-const createToken = (role) =>
-  jwt.sign({ id: userId, role }, testJwtSecret);
+const createToken = (role) => {
+  rememberAuthTestUser(userId, role);
+  return jwt.sign({ id: userId, role }, testJwtSecret);
+};
 
 const recommendationPath = (faceShape, hairType) =>
   `/api/hairstyles/recommendations?face_shape=${faceShape}&hair_type=${hairType}`;
@@ -51,6 +57,10 @@ beforeEach(() => {
   queryCalls = [];
   queryHandler = async () => ({ rows: [] });
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

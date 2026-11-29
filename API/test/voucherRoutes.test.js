@@ -11,6 +11,10 @@ const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
 const { calculateVoucherPrice } = require("../src/services/voucherService");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -24,8 +28,10 @@ const originalConnect = pool.connect;
 const customerId = "00fb6c12-a13b-4a63-a7f3-cfe1b4cde18d";
 const serviceId = "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8";
 const voucherId = "936fd05a-c130-40e7-9e0a-71d8084c77c4";
-const createToken = (role, id = customerId) =>
-  jwt.sign({ id, role }, testJwtSecret);
+const createToken = (role, id = customerId) => {
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const futureRange = () => ({
   start_at: new Date(Date.now() - 60_000).toISOString(),
@@ -74,6 +80,10 @@ beforeEach(() => {
   queryHandler = async () => ({ rows: [] });
   transactionCalls = [];
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };

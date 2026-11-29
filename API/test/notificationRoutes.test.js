@@ -10,6 +10,10 @@ process.env.JWT_SECRET = testJwtSecret;
 const app = require("../src/app");
 const pool = require("../src/config/database");
 const swaggerSpec = require("../src/docs/swagger");
+const {
+  authTestUserResult,
+  rememberAuthTestUser,
+} = require("./helpers/authTestUsers");
 
 let server;
 let baseUrl;
@@ -23,7 +27,10 @@ const adminId = "30fb6c12-a13b-4a63-a7f3-cfe1b4cde18d";
 const otherUserId = "40fb6c12-a13b-4a63-a7f3-cfe1b4cde18d";
 const notificationId = "5e0e58e8-a7e4-41af-b77e-fc5fe10eb5fe";
 
-const createToken = (role, id) => jwt.sign({ id, role }, testJwtSecret);
+const createToken = (role, id) => {
+  rememberAuthTestUser(id, role);
+  return jwt.sign({ id, role }, testJwtSecret);
+};
 
 const requestAs = (path, role, id, options = {}) =>
   fetch(`${baseUrl}${path}`, {
@@ -44,6 +51,10 @@ beforeEach(() => {
   queryCalls = [];
   queryHandler = async () => ({ rows: [] });
   pool.query = (...args) => {
+    const authUserResult = authTestUserResult(...args);
+    if (authUserResult) {
+      return authUserResult;
+    }
     queryCalls.push(args);
     return queryHandler(...args);
   };
