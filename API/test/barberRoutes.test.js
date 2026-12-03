@@ -100,12 +100,38 @@ test("lists active barbers and filters availability", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(body.data, [barber]);
   assert.equal(body.success, true);
-  assert.deepEqual(queryCalls[0][1], [false]);
+  assert.deepEqual(queryCalls[0][1], [false, null]);
   assert.match(queryCalls[0][0], /u\.role = 'barber'/);
 });
 
+test("filters public barbers by business date while retaining other barbers", async () => {
+  const otherBarber = {
+    id: "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8",
+    full_name: "Barber Lain",
+    is_available: true,
+    average_rating: "4.00",
+    review_count: 1,
+    portfolio_count: 0,
+  };
+  queryHandler = async () => ({ rows: [otherBarber] });
+
+  const response = await fetch(
+    `${baseUrl}/api/barbers?is_available=true&date=2026-12-03`
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, [otherBarber]);
+  assert.deepEqual(queryCalls[0][1], [true, "2026-12-03"]);
+  assert.match(queryCalls[0][0], /NOT EXISTS/);
+  assert.match(queryCalls[0][0], /barber_time_off/);
+  assert.match(queryCalls[0][0], /FROM schedules s/);
+});
+
 test("rejects invalid availability filters without querying the database", async () => {
-  const response = await fetch(`${baseUrl}/api/barbers?is_available=maybe`);
+  const response = await fetch(
+    `${baseUrl}/api/barbers?is_available=maybe&date=2026-12-03`
+  );
   const body = await response.json();
 
   assert.equal(response.status, 400);
@@ -113,6 +139,16 @@ test("rejects invalid availability filters without querying the database", async
   assert.equal(queryCalls.length, 0);
 });
 
+test("rejects invalid business dates without querying the database", async () => {
+  const response = await fetch(
+    `${baseUrl}/api/barbers?date=2026-02-30`
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 400);
+  assert.equal(body.success, false);
+  assert.equal(queryCalls.length, 0);
+});
 test("admin barber list includes inactive accounts and is role-protected", async () => {
   queryHandler = async () => ({ rows: [{ id: "inactive-barber", is_active: false }] });
 

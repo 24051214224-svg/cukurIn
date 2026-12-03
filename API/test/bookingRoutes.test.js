@@ -22,6 +22,7 @@ let queryCalls;
 let transactionHandler;
 let transactionCalls;
 let connectCalls;
+let releasedClientErrors;
 const originalQuery = pool.query;
 const originalConnect = pool.connect;
 
@@ -38,14 +39,44 @@ const createToken = (role, id = customerId) => {
   return jwt.sign({ id, role }, testJwtSecret);
 };
 
-const futureStartAt = () => {
+const futureStartAtAtBusinessTime = (hour, minute = 0) => {
   const date = new Date();
   date.setUTCDate(date.getUTCDate() + 2);
-  const dateAtBusinessHour = new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 3)
+  return new Date(
+    Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate(),
+      hour - 7,
+      minute
+    )
+  ).toISOString();
+};
+
+const futureStartAt = () => futureStartAtAtBusinessTime(12);
+
+const createBookingRequest = (body) =>
+  fetch(`${baseUrl}/api/bookings`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${createToken("customer")}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+const assertRejectedBookingWithoutInsert = async (body, options) => {
+  configureCreateTransaction(options);
+  const response = await createBookingRequest(body);
+  const responseBody = await response.json();
+
+  assert.equal(response.status, 409);
+  assert.equal(responseBody.success, false);
+  assert.equal(
+    transactionCalls.some((call) => call.sql.includes("INSERT INTO bookings")),
+    false
   );
-  dateAtBusinessHour.setUTCSeconds(0, 0);
-  return dateAtBusinessHour.toISOString();
+  assert.equal(transactionCalls.at(-1).sql, "ROLLBACK");
 };
 
 const createRequestBody = (overrides = {}) => ({
@@ -65,7 +96,9 @@ const useMockTransaction = (handler) => {
         transactionCalls.push({ sql, params });
         return transactionHandler(sql, params);
       },
-      release: () => {},
+      release: (error) => {
+        releasedClientErrors.push(error);
+      },
     };
   };
 };
@@ -88,13 +121,18 @@ const configureCreateTransaction = ({
   ],
   schedules = [{ id: "available-schedule" }],
   conflicts = [],
+  timeOff = false,
   voucher = null,
   bookingTotalPrice = "25000.00",
+  rollbackError,
 } = {}) => {
   const insertedItems = [];
   let insertedBookingId;
 
   useMockTransaction(async (sql, params) => {
+    if (sql === "ROLLBACK" && rollbackError) {
+      throw rollbackError;
+    }
     if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") {
       return { rows: [] };
     }
@@ -109,6 +147,9 @@ const configureCreateTransaction = ({
     }
     if (sql.includes("FROM services")) {
       return { rows: services };
+    }
+    if (sql.includes("FROM barber_time_off")) {
+      return { rows: timeOff ? [{ id: "time-off-id" }] : [] };
     }
     if (sql.includes("FROM vouchers")) {
       return { rows: voucher ? [voucher] : [] };
@@ -190,6 +231,7 @@ beforeEach(() => {
   queryHandler = async () => ({ rows: [] });
   transactionCalls = [];
   connectCalls = 0;
+  releasedClientErrors = [];
   pool.query = (...args) => {
     const authUserResult = authTestUserResult(...args);
     if (authUserResult) {
@@ -236,6 +278,14 @@ test("customer creates a booking using database service price and duration", asy
   const insertBooking = transactionCalls.find((call) =>
     call.sql.includes("INSERT INTO bookings")
   );
+  const barberLockIndex = transactionCalls.findIndex(
+    (call) =>
+      call.sql.includes("FROM barbers") &&
+      call.sql.includes("FOR UPDATE OF b, u")
+  );
+  const timeOffCheckIndex = transactionCalls.findIndex((call) =>
+    call.sql.includes("FROM barber_time_off")
+  );
   const insertItem = transactionCalls.find((call) =>
     call.sql.includes("INSERT INTO booking_items")
   );
@@ -249,6 +299,9 @@ test("customer creates a booking using database service price and duration", asy
   assert.equal(response.status, 201);
   assert.equal(body.success, true);
   assert.equal(body.data.status, "pending");
+  assert.equal(transactionCalls[0].sql, "BEGIN");
+  assert.ok(barberLockIndex > 0);
+  assert.ok(timeOffCheckIndex > barberLockIndex);
   assert.equal(body.data.booking_code.startsWith("CK-"), true);
   assert.equal(insertBooking.params[5], "50000.00");
   assert.equal(insertBooking.params[4], expectedEnd);
@@ -272,6 +325,130 @@ test("customer creates a booking using database service price and duration", asy
   assert.match(serviceLookup.sql, /is_active = TRUE/);
   assert.equal(transactionCalls[0].sql, "BEGIN");
   assert.equal(transactionCalls.at(-1).sql, "COMMIT");
+});
+
+test("accepts a booking that ends exactly at 22:00 WIB", async () => {
+  configureCreateTransaction();
+  const requestBody = createRequestBody({
+    start_at: futureStartAtAtBusinessTime(21, 30),
+  });
+
+  const response = await createBookingRequest(requestBody);
+  const body = await response.json();
+  const insertBooking = transactionCalls.find((call) =>
+    call.sql.includes("INSERT INTO bookings")
+  );
+
+  assert.equal(response.status, 201);
+  assert.equal(body.success, true);
+  assert.equal(
+    new Date(insertBooking.params[4]).toISOString(),
+    new Date(
+      new Date(requestBody.start_at).getTime() + 30 * 60 * 1000
+    ).toISOString()
+  );
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
+});
+
+test("rejects a booking when the barber is on leave for its Jakarta date", async () => {
+  configureCreateTransaction({ timeOff: true });
+  const requestBody = createRequestBody();
+
+  const response = await createBookingRequest(requestBody);
+  const body = await response.json();
+  const leaveCheck = transactionCalls.find((call) =>
+    call.sql.includes("FROM barber_time_off")
+  );
+
+  assert.equal(response.status, 409);
+  assert.match(body.message, /sedang cuti/);
+  assert.deepEqual(leaveCheck.params, [
+    barberId,
+    requestBody.start_at.slice(0, 10),
+  ]);
+  assert.equal(
+    transactionCalls.some((call) => call.sql.includes("INSERT INTO bookings")),
+    false
+  );
+  assert.equal(transactionCalls.at(-1).sql, "ROLLBACK");
+});
+
+test("equivalent booking instants with different offsets have the same result", async () => {
+  const utcStartAt = futureStartAtAtBusinessTime(12);
+  const jakartaStartAt = `${utcStartAt.slice(0, 10)}T12:00:00+07:00`;
+  assert.equal(
+    new Date(jakartaStartAt).toISOString(),
+    new Date(utcStartAt).toISOString()
+  );
+
+  const results = [];
+  const persistedStartTimes = [];
+  for (const startAt of [jakartaStartAt, utcStartAt]) {
+    configureCreateTransaction();
+    const response = await createBookingRequest(
+      createRequestBody({ start_at: startAt })
+    );
+    results.push(response.status);
+    const insertBooking = transactionCalls.find((call) =>
+      call.sql.includes("INSERT INTO bookings")
+    );
+    persistedStartTimes.push(insertBooking.params[3]);
+  }
+
+  assert.deepEqual(results, [201, 201]);
+  assert.deepEqual(persistedStartTimes, [
+    new Date(utcStartAt).toISOString(),
+    new Date(utcStartAt).toISOString(),
+  ]);
+});
+
+test("rejects bookings before opening, after closing, and across midnight", async () => {
+  await assertRejectedBookingWithoutInsert(
+    createRequestBody({
+      start_at: futureStartAtAtBusinessTime(11, 59),
+    })
+  );
+
+  await assertRejectedBookingWithoutInsert(
+    createRequestBody({
+      start_at: futureStartAtAtBusinessTime(21, 31),
+    })
+  );
+
+  await assertRejectedBookingWithoutInsert(
+    createRequestBody({
+      start_at: futureStartAtAtBusinessTime(21, 45),
+    }),
+    {
+      services: [
+        {
+          id: serviceId,
+          service_name: "Long service",
+          price: "25000.00",
+          duration_minutes: 180,
+        },
+      ],
+    }
+  );
+});
+
+test("discards the transaction client when rollback fails", async () => {
+  const rollbackError = new Error("simulated rollback failure");
+  configureCreateTransaction({ rollbackError });
+  const response = await createBookingRequest(
+    createRequestBody({
+      start_at: futureStartAtAtBusinessTime(11, 59),
+    })
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal(transactionCalls.at(-1).sql, "ROLLBACK");
+  assert.equal(
+    transactionCalls.some((call) => call.sql.includes("INSERT INTO bookings")),
+    false
+  );
+  assert.equal(releasedClientErrors.length, 1);
+  assert.strictEqual(releasedClientErrors[0], rollbackError);
 });
 
 test("booking applies a normalized voucher and reserves its quota atomically", async () => {

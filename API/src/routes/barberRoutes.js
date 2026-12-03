@@ -14,6 +14,10 @@ const {
   deleteBarberSchedule,
 } = require("../controllers/scheduleController");
 const {
+  createBarberTimeOff,
+  cancelBarberTimeOff,
+} = require("../controllers/barberTimeOffController");
+const {
   authenticateToken,
   authorizeRoles,
 } = require("../middlewares/authMiddleware");
@@ -55,6 +59,18 @@ router.delete(
   authenticateToken,
   authorizeRoles("admin"),
   deleteBarberSchedule
+);
+router.post(
+  "/:barberId/time-off",
+  authenticateToken,
+  authorizeRoles("admin"),
+  createBarberTimeOff
+);
+router.delete(
+  "/:barberId/time-off/:leaveDate",
+  authenticateToken,
+  authorizeRoles("admin"),
+  cancelBarberTimeOff
 );
 router.get(
   "/admin",

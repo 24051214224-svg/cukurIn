@@ -55,8 +55,8 @@ const adminHeaders = () => ({
 
 const scheduleBody = {
   day_of_week: 1,
-  start_time: "09:00",
-  end_time: "12:00",
+  start_time: "12:00",
+  end_time: "22:00",
 };
 
 before(async () => {
@@ -151,8 +151,8 @@ test("creates a schedule transactionally with normalized time values", async () 
     id: scheduleId,
     barber_id: barberId,
     day_of_week: 1,
-    start_time: "09:00:00",
-    end_time: "12:00:00",
+    start_time: "12:00:00",
+    end_time: "22:00:00",
     is_available: true,
   };
   useMockTransaction(async (sql) => {
@@ -184,7 +184,7 @@ test("creates a schedule transactionally with normalized time values", async () 
 
   assert.equal(response.status, 201);
   assert.deepEqual(body.data, createdSchedule);
-  assert.deepEqual(insertCall.params, [barberId, 1, "09:00:00", "12:00:00", true]);
+  assert.deepEqual(insertCall.params, [barberId, 1, "12:00:00", "22:00:00", true]);
   assert.equal(transactionCalls[0].sql, "BEGIN");
   assert.equal(transactionCalls.at(-1).sql, "COMMIT");
 });
@@ -210,7 +210,124 @@ test("rejects invalid day and time ranges before opening a transaction", async (
     }
   );
   assert.equal(invalidRange.status, 400);
+
+  const startsBeforeOpening = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/schedules`,
+    {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({
+        ...scheduleBody,
+        start_time: "11:59",
+      }),
+    }
+  );
+  assert.equal(startsBeforeOpening.status, 400);
+
+  const endsAfterClosing = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/schedules`,
+    {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({
+        ...scheduleBody,
+        end_time: "22:01",
+      }),
+    }
+  );
+  assert.equal(endsAfterClosing.status, 400);
   assert.equal(connectCalls, 0);
+});
+
+test("rejects schedule updates outside business hours before opening a transaction", async () => {
+  for (const updates of [
+    { start_time: "11:59" },
+    { end_time: "22:01" },
+  ]) {
+    const response = await fetch(
+      `${baseUrl}/api/barbers/${barberId}/schedules/${scheduleId}`,
+      {
+        method: "PATCH",
+        headers: adminHeaders(),
+        body: JSON.stringify(updates),
+      }
+    );
+
+    assert.equal(response.status, 400);
+  }
+  assert.equal(connectCalls, 0);
+});
+
+test("validates partial schedule updates against the merged schedule", async () => {
+  const existingSchedule = {
+    id: scheduleId,
+    day_of_week: 1,
+    start_time: "12:00:00",
+    end_time: "18:00:00",
+    is_available: true,
+  };
+  useMockTransaction(async (sql) => {
+    if (sql.includes("FOR UPDATE OF b, u")) {
+      return {
+        rows: [
+          { id: barberId, barber_is_available: true, user_is_active: true },
+        ],
+      };
+    }
+    if (sql.includes("WHERE id = $1 AND barber_id = $2") && sql.includes("FOR UPDATE")) {
+      return { rows: [existingSchedule] };
+    }
+    return { rows: [] };
+  });
+
+  const invalidStart = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/schedules/${scheduleId}`,
+    {
+      method: "PATCH",
+      headers: adminHeaders(),
+      body: JSON.stringify({ start_time: "19:00" }),
+    }
+  );
+  assert.equal(invalidStart.status, 400);
+  assert.equal(transactionCalls.at(-1).sql, "ROLLBACK");
+  assert.equal(
+    transactionCalls.some((call) => call.sql.includes("UPDATE schedules")),
+    false
+  );
+
+  const updatedSchedule = { ...existingSchedule, end_time: "22:00:00" };
+  useMockTransaction(async (sql) => {
+    if (sql.includes("FOR UPDATE OF b, u")) {
+      return {
+        rows: [
+          { id: barberId, barber_is_available: true, user_is_active: true },
+        ],
+      };
+    }
+    if (sql.includes("WHERE id = $1 AND barber_id = $2") && sql.includes("FOR UPDATE")) {
+      return { rows: [existingSchedule] };
+    }
+    if (sql.includes("end_time > $3::time")) {
+      return { rows: [] };
+    }
+    if (sql.includes("UPDATE schedules")) {
+      return { rows: [updatedSchedule] };
+    }
+    return { rows: [] };
+  });
+
+  const validEnd = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/schedules/${scheduleId}`,
+    {
+      method: "PATCH",
+      headers: adminHeaders(),
+      body: JSON.stringify({ end_time: "22:00" }),
+    }
+  );
+  const body = await validEnd.json();
+  assert.equal(validEnd.status, 200);
+  assert.deepEqual(body.data, updatedSchedule);
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
 });
 
 test("requires an admin token for schedule changes", async () => {
@@ -301,8 +418,8 @@ test("updates and deletes a schedule transactionally", async () => {
     id: scheduleId,
     barber_id: barberId,
     day_of_week: 1,
-    start_time: "10:00:00",
-    end_time: "13:00:00",
+    start_time: "13:00:00",
+    end_time: "22:00:00",
     is_available: true,
   };
   useMockTransaction(async (sql) => {
@@ -319,8 +436,8 @@ test("updates and deletes a schedule transactionally", async () => {
           {
             id: scheduleId,
             day_of_week: 1,
-            start_time: "09:00:00",
-            end_time: "12:00:00",
+            start_time: "12:00:00",
+            end_time: "22:00:00",
             is_available: true,
           },
         ],
@@ -343,7 +460,7 @@ test("updates and deletes a schedule transactionally", async () => {
     {
       method: "PATCH",
       headers: adminHeaders(),
-      body: JSON.stringify({ start_time: "10:00", end_time: "13:00" }),
+      body: JSON.stringify({ start_time: "13:00", end_time: "22:00" }),
     }
   );
   const updateBody = await updateResponse.json();

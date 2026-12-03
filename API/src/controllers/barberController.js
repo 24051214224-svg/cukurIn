@@ -158,8 +158,28 @@ const getBarbers = async (req, res) => {
        WHERE u.is_active = TRUE
          AND u.role = 'barber'
          AND ($1::boolean IS NULL OR b.is_available = $1)
+         AND (
+           $2::date IS NULL
+           OR (
+             NOT EXISTS (
+               SELECT 1
+               FROM barber_time_off time_off
+               WHERE time_off.barber_id = b.id
+                 AND time_off.leave_date = $2::date
+             )
+             AND EXISTS (
+               SELECT 1
+               FROM schedules s
+               WHERE s.barber_id = b.id
+                 AND s.day_of_week = EXTRACT(DOW FROM $2::date)::smallint
+                 AND s.is_available = TRUE
+                 AND s.start_time < TIME '22:00'
+                 AND s.end_time > TIME '12:00'
+             )
+           )
+         )
        ORDER BY u.full_name ASC, b.id ASC`,
-      [validation.data.is_available ?? null]
+      [validation.data.is_available ?? null, validation.data.date ?? null]
     );
 
     return res.status(200).json({

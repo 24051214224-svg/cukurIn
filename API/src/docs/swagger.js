@@ -692,6 +692,14 @@ const swaggerSpec = swaggerJsdoc({
               required: false,
               schema: { type: "boolean" },
             },
+            {
+              name: "date",
+              in: "query",
+              required: false,
+              description:
+                "Tanggal bisnis Asia/Jakarta (YYYY-MM-DD); barber yang cuti pada tanggal tersebut tidak ditampilkan.",
+              schema: { type: "string", format: "date" },
+            },
           ],
           responses: { 200: response("Daftar barber.") },
         },
@@ -1030,6 +1038,67 @@ const swaggerSpec = swaggerJsdoc({
           },
         },
       },
+      "/api/barbers/{barberId}/time-off": {
+        parameters: [
+          {
+            name: "barberId",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        post: {
+          tags: ["Barbers"],
+          summary: "Tetapkan cuti barber pada tanggal tertentu (admin)",
+          security: [{ bearerAuth: [] }],
+          requestBody: jsonRequestBody({
+            type: "object",
+            required: ["leave_date"],
+            additionalProperties: false,
+            properties: {
+              leave_date: { type: "string", format: "date" },
+            },
+          }),
+          responses: {
+            201: response("Cuti barber berhasil ditetapkan."),
+            400: response("ID barber atau tanggal cuti tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat mengelola cuti barber."),
+            404: response("Barber tidak ditemukan."),
+            409: response(
+              "Tanggal sudah ditetapkan sebagai cuti atau memiliki reservasi aktif."
+            ),
+          },
+        },
+      },
+      "/api/barbers/{barberId}/time-off/{leaveDate}": {
+        parameters: [
+          {
+            name: "barberId",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+          {
+            name: "leaveDate",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "date" },
+          },
+        ],
+        delete: {
+          tags: ["Barbers"],
+          summary: "Batalkan cuti barber pada tanggal tertentu (admin)",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Cuti barber berhasil dibatalkan."),
+            400: response("ID barber atau tanggal cuti tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat mengelola cuti barber."),
+            404: response("Tanggal cuti barber tidak ditemukan."),
+          },
+        },
+      },
       "/api/bookings": {
         get: {
           tags: ["Bookings"],
@@ -1076,7 +1145,9 @@ const swaggerSpec = swaggerJsdoc({
             401: response("JWT tidak valid atau tidak tersedia."),
             403: response("Hanya customer aktif yang dapat membuat reservasi."),
             404: response("Barber tidak ditemukan."),
-            409: response("Layanan tidak aktif, di luar jadwal, atau waktu terisi."),
+            409: response(
+              "Barber cuti, layanan tidak aktif, di luar jadwal, atau waktu terisi."
+            ),
           },
         },
       },

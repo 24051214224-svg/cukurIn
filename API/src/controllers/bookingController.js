@@ -27,8 +27,11 @@ const {
   notifyBookingCancelled,
   notifyQueueStatus,
 } = require("../services/notificationService");
+const {
+  BUSINESS_TIME_ZONE,
+  isWithinBusinessHours,
+} = require("../utils/businessHours");
 
-const BUSINESS_TIME_ZONE = process.env.BUSINESS_TIME_ZONE || "Asia/Jakarta";
 const businessTimeFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: BUSINESS_TIME_ZONE,
   weekday: "short",
@@ -54,6 +57,7 @@ class RequestError extends HttpError {}
 
 const withTransaction = async (operation, label) => {
   const client = await pool.connect();
+  let releaseError;
 
   try {
     await client.query("BEGIN");
@@ -65,11 +69,12 @@ const withTransaction = async (operation, label) => {
       await client.query("ROLLBACK");
     } catch (rollbackError) {
       console.error(`${label} rollback error:`, rollbackError.message);
+      releaseError = rollbackError;
     }
 
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 };
 
@@ -166,6 +171,13 @@ const assertScheduleCoversBooking = async (
     );
   }
 
+  if (!isWithinBusinessHours(localStart.time, localEnd.time)) {
+    throw new RequestError(
+      409,
+      "Waktu reservasi harus berada antara pukul 12.00 dan 22.00 WIB"
+    );
+  }
+
   const result = await client.query(
     `SELECT id
      FROM schedules
@@ -182,6 +194,23 @@ const assertScheduleCoversBooking = async (
     throw new RequestError(
       409,
       "Waktu reservasi berada di luar jadwal kerja barber"
+    );
+  }
+};
+
+const assertBarberIsNotOnLeave = async (client, barberId, leaveDate) => {
+  const result = await client.query(
+    `SELECT id
+     FROM barber_time_off
+     WHERE barber_id = $1 AND leave_date = $2::date
+     LIMIT 1`,
+    [barberId, leaveDate]
+  );
+
+  if (result.rows.length > 0) {
+    throw new RequestError(
+      409,
+      "Barber sedang cuti pada tanggal yang dipilih"
     );
   }
 };
@@ -453,6 +482,11 @@ const createBooking = async (req, res) => {
     const createdBooking = await withTransaction(async (client) => {
       await lockCustomer(client, req.user.id);
       const barber = await lockAvailableBarber(client, booking.barber_id);
+      await assertBarberIsNotOnLeave(
+        client,
+        booking.barber_id,
+        getBusinessDateTime(startAt).date
+      );
       const { itemSnapshots, totalDuration, totalPriceCents } =
         await loadActiveServices(client, booking.items);
       let totalPrice = (totalPriceCents / 100).toFixed(2);

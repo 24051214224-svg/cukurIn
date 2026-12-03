@@ -6,6 +6,7 @@ const {
   updateScheduleSchema,
   isValidTimeRange,
 } = require("../validators/scheduleValidator");
+const { isWithinBusinessHours } = require("../utils/businessHours");
 
 class RequestError extends Error {
   constructor(statusCode, message) {
@@ -304,6 +305,13 @@ const updateBarberSchedule = async (req, res) => {
         throw new RequestError(
           400,
           "Jam selesai harus setelah jam mulai pada hari yang sama"
+        );
+      }
+
+      if (!isWithinBusinessHours(schedule.start_time, schedule.end_time)) {
+        throw new RequestError(
+          400,
+          "Jadwal harus berada antara pukul 12.00 dan 22.00 WIB"
         );
       }
 

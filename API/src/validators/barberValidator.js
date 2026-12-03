@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { dateOnlySchema } = require("./dateOnlyValidator");
 
 const barberIdSchema = z.string().uuid();
 
@@ -25,6 +26,7 @@ const listBarbersQuerySchema = z
       .enum(["true", "false"])
       .transform((value) => value === "true")
       .optional(),
+    date: dateOnlySchema.optional(),
   })
   .strict();
 

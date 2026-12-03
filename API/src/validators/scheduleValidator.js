@@ -1,4 +1,9 @@
 const { z } = require("zod");
+const {
+  isBusinessEndTime,
+  isBusinessStartTime,
+  timeToSeconds,
+} = require("../utils/businessHours");
 
 const barberIdSchema = z.string().uuid();
 const scheduleIdSchema = z.string().uuid();
@@ -13,12 +18,7 @@ const timeSchema = z
 const dayOfWeekSchema = z.number().int().min(0).max(6);
 
 const isValidTimeRange = (startTime, endTime) => {
-  const toSeconds = (value) => {
-    const [hours, minutes, seconds] = value.split(":").map(Number);
-    return hours * 3600 + minutes * 60 + seconds;
-  };
-
-  return toSeconds(endTime) > toSeconds(startTime);
+  return timeToSeconds(endTime) > timeToSeconds(startTime);
 };
 
 const createScheduleSchema = z
@@ -35,7 +35,24 @@ const createScheduleSchema = z
       message: "Jam selesai harus setelah jam mulai pada hari yang sama",
       path: ["end_time"],
     }
-  );
+  )
+  .superRefine((schedule, context) => {
+    if (!isBusinessStartTime(schedule.start_time)) {
+      context.addIssue({
+        code: "custom",
+        message: "Jadwal harus dimulai antara pukul 12.00 dan sebelum 22.00 WIB",
+        path: ["start_time"],
+      });
+    }
+
+    if (!isBusinessEndTime(schedule.end_time)) {
+      context.addIssue({
+        code: "custom",
+        message: "Jadwal harus selesai setelah pukul 12.00 dan paling lambat 22.00 WIB",
+        path: ["end_time"],
+      });
+    }
+  });
 
 const updateScheduleSchema = z
   .object({
@@ -57,6 +74,28 @@ const updateScheduleSchema = z
       context.addIssue({
         code: "custom",
         message: "Jam selesai harus setelah jam mulai pada hari yang sama",
+        path: ["end_time"],
+      });
+    }
+
+    if (
+      schedule.start_time &&
+      !isBusinessStartTime(schedule.start_time)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Jam mulai harus berada dari pukul 12.00 hingga sebelum 22.00 WIB",
+        path: ["start_time"],
+      });
+    }
+
+    if (
+      schedule.end_time &&
+      !isBusinessEndTime(schedule.end_time)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Jam selesai harus setelah pukul 12.00 dan paling lambat 22.00 WIB",
         path: ["end_time"],
       });
     }
