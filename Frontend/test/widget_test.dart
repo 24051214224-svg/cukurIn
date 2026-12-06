@@ -632,6 +632,7 @@ http.Response _customerEndpointResponse(http.Request request) {
     case '/api/services':
     case '/api/bookings':
     case '/api/queues/my':
+    case '/api/barbers/status':
       data = const [];
       break;
     default:

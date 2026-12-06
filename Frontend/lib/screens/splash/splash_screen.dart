@@ -25,7 +25,16 @@ class SplashScreen extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CukurinBrandMark(size: 112),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0.88, end: 1),
+                        duration: const Duration(milliseconds: 560),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, scale, child) => Opacity(
+                          opacity: scale,
+                          child: Transform.scale(scale: scale, child: child),
+                        ),
+                        child: const CukurinBrandMark(size: 112),
+                      ),
                       const SizedBox(height: 28),
                       Text(
                         'CukurIn',

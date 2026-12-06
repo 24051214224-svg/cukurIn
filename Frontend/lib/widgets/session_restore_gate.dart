@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/constants/app_colors.dart';
+import '../screens/admin/admin_dashboard_screen.dart';
 import '../screens/auth/login_screen.dart';
 import '../screens/session/session_screen.dart';
 import '../screens/splash/splash_screen.dart';
@@ -70,10 +71,23 @@ class _SessionRestoreGateState extends State<SessionRestoreGate> {
           case SessionRestoreStatus.expired:
             return LoginScreen(authService: widget.authService);
           case SessionRestoreStatus.authenticated:
-            return SessionScreen(
-              authService: widget.authService,
-              customerApiClient: widget.customerApiClient,
-              user: result.user!,
+            final user = result.user!;
+            if (user.role == 'admin') {
+              return AdminDashboardScreen(
+                authService: widget.authService,
+                customerApiClient: widget.customerApiClient,
+                user: user,
+              );
+            }
+            if (user.role == 'customer') {
+              return SessionScreen(
+                authService: widget.authService,
+                customerApiClient: widget.customerApiClient,
+                user: user,
+              );
+            }
+            return const Scaffold(
+              body: Center(child: Text('Role akun tidak dikenali.')),
             );
         }
       },

@@ -18,17 +18,20 @@ let server;
 let baseUrl;
 const originalQuery = pool.query;
 
-const login = (submittedPassword = password) =>
+const login = (submittedPassword = password, submittedEmail = email) =>
   fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: submittedPassword }),
+    body: JSON.stringify({ email: submittedEmail, password: submittedPassword }),
   });
 
 before(async () => {
   passwordHash = await bcrypt.hash(password, 4);
-  pool.query = async (sql) => {
-    if (sql.includes("FROM users WHERE email = $1")) {
+  pool.query = async (sql, params) => {
+    if (
+      sql.includes("FROM users WHERE LOWER(email) = LOWER($1)") &&
+      String(params[0]).toLowerCase() === email.toLowerCase()
+    ) {
       return {
         rows: [{
           id: userId,
@@ -61,7 +64,7 @@ after(async () => {
 });
 
 test("login works, returns 429 at the limit, and works after the window expires", async () => {
-  const successfulLogin = await login();
+  const successfulLogin = await login(undefined, email.toUpperCase());
   const successfulBody = await successfulLogin.json();
   assert.equal(successfulLogin.status, 200);
   assert.equal(successfulBody.success, true);

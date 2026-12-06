@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const pool = require("../config/database");
 const {
   barberIdSchema,
+  assignBarberServiceSchema,
   listBarbersQuerySchema,
   createBarberSchema,
   updateBarberSchema,
@@ -178,8 +179,24 @@ const getBarbers = async (req, res) => {
              )
            )
          )
+         AND (
+           $3::uuid[] IS NULL
+           OR (
+             SELECT COUNT(DISTINCT barber_service.service_id)
+             FROM barber_services barber_service
+             JOIN services assigned_service
+               ON assigned_service.id = barber_service.service_id
+              AND assigned_service.is_active = TRUE
+             WHERE barber_service.barber_id = b.id
+               AND barber_service.service_id = ANY($3::uuid[])
+           ) = cardinality($3::uuid[])
+         )
        ORDER BY u.full_name ASC, b.id ASC`,
-      [validation.data.is_available ?? null, validation.data.date ?? null]
+      [
+        validation.data.is_available ?? null,
+        validation.data.date ?? null,
+        validation.data.service_ids ?? null,
+      ]
     );
 
     return res.status(200).json({
@@ -214,6 +231,163 @@ const getBarbersForAdmin = async (req, res) => {
       success: false,
       message: "Gagal mengambil daftar barber",
     });
+  }
+};
+
+const getBarberServices = async (req, res) => {
+  const validation = barberIdSchema.safeParse(req.params.barberId);
+  if (!validation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "ID barber tidak valid",
+      errors: validation.error.issues,
+    });
+  }
+
+  try {
+    const barberResult = await pool.query(
+      `SELECT b.id
+       FROM barbers b
+       JOIN users u ON u.id = b.user_id
+       WHERE b.id = $1 AND u.role = 'barber'`,
+      [validation.data]
+    );
+    if (barberResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Barber tidak ditemukan",
+      });
+    }
+
+    const isCustomer = req.user?.role === "customer";
+    const result = await pool.query(
+      isCustomer
+        ? `SELECT s.id, s.service_name, s.description, s.price,
+                  s.duration_minutes, s.is_active
+           FROM barber_services barber_service
+           JOIN services s ON s.id = barber_service.service_id
+           WHERE barber_service.barber_id = $1
+             AND s.is_active = TRUE
+           ORDER BY s.service_name ASC, s.id ASC`
+        : `SELECT s.id, s.service_name, s.description, s.price,
+                  s.duration_minutes, s.is_active, barber_service.created_at
+           FROM barber_services barber_service
+           JOIN services s ON s.id = barber_service.service_id
+           WHERE barber_service.barber_id = $1
+           ORDER BY s.service_name ASC, s.id ASC`,
+      [validation.data]
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Daftar layanan barber berhasil diambil",
+      data: result.rows,
+    });
+  } catch (error) {
+    console.error("Get barber services error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Gagal mengambil layanan barber",
+    });
+  }
+};
+
+const assignBarberService = async (req, res) => {
+  const barberValidation = barberIdSchema.safeParse(req.params.barberId);
+  if (!barberValidation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "ID barber tidak valid",
+      errors: barberValidation.error.issues,
+    });
+  }
+  const serviceValidation = assignBarberServiceSchema.safeParse(req.body);
+  if (!serviceValidation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Data layanan barber tidak valid",
+      errors: serviceValidation.error.issues,
+    });
+  }
+
+  try {
+    const relation = await withTransaction(async (client) => {
+      const barber = await findBarberForAdmin(client, barberValidation.data);
+      const serviceResult = await client.query(
+        `SELECT id
+         FROM services
+         WHERE id = $1 AND is_active = TRUE
+         FOR SHARE`,
+        [serviceValidation.data.service_id]
+      );
+      if (serviceResult.rows.length === 0) {
+        throw new RequestError(404, "Layanan aktif tidak ditemukan");
+      }
+
+      await client.query(
+        `INSERT INTO barber_services (barber_id, service_id)
+         VALUES ($1, $2)
+         ON CONFLICT (barber_id, service_id) DO NOTHING`,
+        [barber.id, serviceValidation.data.service_id]
+      );
+      return {
+        barber_id: barber.id,
+        service_id: serviceValidation.data.service_id,
+      };
+    }, "Assign barber service");
+
+    return res.status(200).json({
+      success: true,
+      message: "Layanan berhasil ditambahkan ke barber",
+      data: relation,
+    });
+  } catch (error) {
+    return respondWithDatabaseError(
+      res,
+      error,
+      "Assign barber service",
+      "Gagal menambahkan layanan ke barber"
+    );
+  }
+};
+
+const removeBarberService = async (req, res) => {
+  const barberValidation = barberIdSchema.safeParse(req.params.barberId);
+  const serviceValidation = barberIdSchema.safeParse(req.params.serviceId);
+  if (!barberValidation.success || !serviceValidation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "ID barber atau layanan tidak valid",
+    });
+  }
+
+  try {
+    const relation = await withTransaction(async (client) => {
+      const barber = await findBarberForAdmin(client, barberValidation.data);
+      const result = await client.query(
+        `DELETE FROM barber_services
+         WHERE barber_id = $1 AND service_id = $2
+         RETURNING barber_id, service_id`,
+        [barber.id, serviceValidation.data]
+      );
+      if (result.rows.length === 0) {
+        throw new RequestError(404, "Relasi barber-layanan tidak ditemukan");
+      }
+      return result.rows[0];
+    }, "Remove barber service");
+
+    return res.status(200).json({
+      success: true,
+      message: "Layanan berhasil dihapus dari barber",
+      data: relation,
+    });
+  } catch (error) {
+    return respondWithDatabaseError(
+      res,
+      error,
+      "Remove barber service",
+      "Gagal menghapus layanan dari barber"
+    );
   }
 };
 
@@ -471,6 +645,9 @@ const deactivateBarber = async (req, res) => {
 module.exports = {
   getBarbers,
   getBarbersForAdmin,
+  getBarberServices,
+  assignBarberService,
+  removeBarberService,
   getBarberById,
   createBarber,
   updateBarber,

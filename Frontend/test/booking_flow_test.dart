@@ -54,6 +54,138 @@ void main() {
     client.close();
   });
 
+  testWidgets('uses the initial barber ID through booking submission', (
+    WidgetTester tester,
+  ) async {
+    _configureViewport(tester);
+    final requests = <http.Request>[];
+    final client = _mockClient(requests, includeDaffa: true);
+
+    await tester.pumpWidget(_app(client, initialBarberId: 'daffa-id'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('service-service-haircut')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lanjut dengan barber pilihan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Daffa Barber'), findsOneWidget);
+    expect(find.text('Budi Barber'), findsNothing);
+    expect(find.text('Cuci rambut'), findsNothing);
+    await tester.tap(find.text('Lanjut dengan barber pilihan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pilih tanggal dan jam mulai'), findsOneWidget);
+    expect(
+      requests.any(
+        (request) => request.url.path == '/api/barbers/daffa-id/schedules',
+      ),
+      isTrue,
+    );
+
+    await _chooseTomorrow(tester);
+    await _chooseTime(tester, 12, 0);
+    await tester.tap(find.text('Lihat ringkasan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Daffa Barber'), findsOneWidget);
+
+    await tester.tap(find.text('Konfirmasi reservasi'));
+    await tester.pumpAndSettle();
+    final createRequest = requests.singleWhere(
+      (request) => request.method == 'POST',
+    );
+    expect(
+      (jsonDecode(createRequest.body) as Map<String, dynamic>)['barber_id'],
+      'daffa-id',
+    );
+    client.close();
+  });
+
+  testWidgets('can replace the barber preselected from the dashboard', (
+    WidgetTester tester,
+  ) async {
+    _configureViewport(tester);
+    final requests = <http.Request>[];
+    final client = _mockClient(requests, includeDaffa: true);
+
+    await tester.pumpWidget(_app(client, initialBarberId: 'daffa-id'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('service-service-haircut')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lanjut dengan barber pilihan'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Ganti Barber'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pilih barber pengganti'), findsOneWidget);
+    final budiOption = find.byKey(const ValueKey('barber-barber-id'));
+    await tester.ensureVisible(budiOption);
+    await tester.tap(budiOption);
+    await tester.pumpAndSettle();
+
+    expect(
+      requests.any(
+        (request) => request.url.path == '/api/barbers/barber-id/services',
+      ),
+      isTrue,
+    );
+    expect(find.text('Pilih layanan untuk barber pilihan'), findsOneWidget);
+    expect(find.byKey(const ValueKey('service-service-wash')), findsOneWidget);
+    expect(_serviceCheckbox(tester, 'service-haircut').value, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('service-service-wash')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lanjut dengan barber pilihan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Budi Barber'), findsOneWidget);
+    expect(find.text('Daffa Barber'), findsNothing);
+    await tester.tap(find.text('Lanjut dengan barber pilihan'));
+    await tester.pumpAndSettle();
+    await _chooseTomorrow(tester);
+    await _chooseTime(tester, 12, 0);
+    await tester.tap(find.text('Lihat ringkasan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Budi Barber'), findsOneWidget);
+
+    await tester.tap(find.text('Konfirmasi reservasi'));
+    await tester.pumpAndSettle();
+    final createRequest = requests.singleWhere(
+      (request) => request.method == 'POST',
+    );
+    expect(
+      (jsonDecode(createRequest.body) as Map<String, dynamic>)['barber_id'],
+      'barber-id',
+    );
+    client.close();
+  });
+
+  testWidgets('does not silently replace a barber missing from availability', (
+    WidgetTester tester,
+  ) async {
+    _configureViewport(tester);
+    final requests = <http.Request>[];
+    final client = _mockClient(
+      requests,
+      includeDaffa: true,
+      excludeDaffa: true,
+    );
+
+    await tester.pumpWidget(_app(client, initialBarberId: 'daffa-id'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('service-service-haircut')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lanjut dengan barber pilihan'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Barber pilihan tidak dapat mengerjakan'),
+      findsOneWidget,
+    );
+    expect(find.text('Budi Barber'), findsNothing);
+
+    await tester.tap(find.text('Ganti Barber'));
+    await tester.pumpAndSettle();
+    expect(find.text('Budi Barber'), findsOneWidget);
+    client.close();
+  });
+
   testWidgets('selected services and barber remain when navigating back', (
     WidgetTester tester,
   ) async {
@@ -81,7 +213,7 @@ void main() {
     expect(find.text('Senin'), findsOneWidget);
     expect(
       requests.where((request) => request.url.path == '/api/barbers').length,
-      1,
+      2,
     );
     expect(
       requests
@@ -538,7 +670,7 @@ Checkbox _serviceCheckbox(WidgetTester tester, String serviceId) {
   );
 }
 
-Widget _app(http.Client httpClient) {
+Widget _app(http.Client httpClient, {String? initialBarberId}) {
   final tokenStorage = _MemoryTokenStorage();
   final baseUri = Uri.parse('https://api.example.test/api/');
   final authService = AuthService(
@@ -556,7 +688,11 @@ Widget _app(http.Client httpClient) {
       data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
       child: child!,
     ),
-    home: BookingFlowScreen(authService: authService, customerApiClient: api),
+    home: BookingFlowScreen(
+      authService: authService,
+      customerApiClient: api,
+      initialBarberId: initialBarberId,
+    ),
   );
 }
 
@@ -565,6 +701,8 @@ MockClient _mockClient(
   int postStatusCode = 201,
   String postMessage = 'OK',
   String? barberLeaveDate,
+  bool includeDaffa = false,
+  bool excludeDaffa = false,
 }) {
   return MockClient((request) async {
     requests.add(request);
@@ -580,13 +718,20 @@ MockClient _mockClient(
         postStatusCode,
       );
     }
-    return _nonBookingResponse(request, barberLeaveDate: barberLeaveDate);
+    return _nonBookingResponse(
+      request,
+      barberLeaveDate: barberLeaveDate,
+      includeDaffa: includeDaffa,
+      excludeDaffa: excludeDaffa,
+    );
   });
 }
 
 http.Response _nonBookingResponse(
   http.Request request, {
   String? barberLeaveDate,
+  bool includeDaffa = false,
+  bool excludeDaffa = false,
 }) {
   switch (request.url.path) {
     case '/api/services':
@@ -606,16 +751,36 @@ http.Response _nonBookingResponse(
           'duration_minutes': 10,
         },
       ]);
+    case '/api/barbers/barber-id/services':
+      return _success([
+        _serviceData('service-haircut', 'Potong rambut', 35000, 30),
+        _serviceData('service-wash', 'Cuci rambut', 10000, 10),
+      ]);
+    case '/api/barbers/daffa-id/services':
+      return _success([
+        _serviceData('service-haircut', 'Potong rambut', 35000, 30),
+      ]);
     case '/api/barbers':
       final date = request.url.queryParameters['date'];
+      final serviceIds =
+          request.url.queryParameters['service_ids']?.split(',') ?? const [];
+      if (excludeDaffa) {
+        return _success([_barberData('barber-id', 'Budi Barber')]);
+      }
+      if (serviceIds.contains('service-wash')) {
+        return _success([_barberData('barber-id', 'Budi Barber')]);
+      }
       return _success([
         if (barberLeaveDate != null && date == barberLeaveDate)
           _barberData('barber-other-id', 'Barber Lain')
-        else
+        else ...[
           _barberData('barber-id', 'Budi Barber'),
+          if (includeDaffa) _barberData('daffa-id', 'Daffa Barber'),
+        ],
       ]);
     case '/api/barbers/barber-id/schedules':
     case '/api/barbers/barber-other-id/schedules':
+    case '/api/barbers/daffa-id/schedules':
       return _success({
         'barber_id': request.url.path.split('/')[3],
         'barber_is_available': true,
@@ -649,6 +814,20 @@ Map<String, Object?> _barberData(String id, String name) => {
   'average_rating': '4.75',
   'review_count': 4,
   'portfolio_count': 2,
+};
+
+Map<String, Object?> _serviceData(
+  String id,
+  String name,
+  int price,
+  int durationMinutes,
+) => {
+  'id': id,
+  'service_name': name,
+  'description': name,
+  'price': price,
+  'duration_minutes': durationMinutes,
+  'is_active': true,
 };
 
 String _apiDate(DateTime date) =>

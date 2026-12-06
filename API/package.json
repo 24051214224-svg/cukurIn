@@ -10,7 +10,8 @@
     "test": "node --test",
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "seed:barber": "node database/seeds/003_seed_barber.js"
+    "seed:barber": "node database/seeds/003_seed_barber.js",
+    "admin:provision:first": "node scripts/provisionFirstAdmin.js"
   },
   "keywords": [],
   "author": "",

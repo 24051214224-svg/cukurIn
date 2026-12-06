@@ -1,202 +1,365 @@
-
 # CukurIn
 
-### Aplikasi Mobile Manajemen Reservasi dan Antrean Barbershop
+CukurIn adalah aplikasi reservasi barbershop. Pelanggan dapat melihat layanan
+dan barber, mengajukan reservasi, memeriksa status serta antrean, dan melihat
+riwayatnya. Repository ini berisi aplikasi Flutter customer dan REST API
+Node.js/Express yang menggunakan PostgreSQL.
 
-## Identitas Mahasiswa
+## Struktur dan arsitektur
 
-- Nama: Muhammad Rafi Ibrahim
-- NIM: 24051214224
-- Program Studi: S1 Sistem Informasi
-- Universitas: Universitas Negeri Surabaya (UNESA)
-- Mata Kuliah: Pemrograman Aplikasi Bergerak
-- Jenis Tugas: Project Besar Individu
+```text
+Frontend/                 Aplikasi Flutter untuk customer dan admin
+API/src/                  REST API Express; entry point API/src/server.js
+API/database/migrations/  Skema PostgreSQL berurutan
+API/database/seeds/       Data awal layanan/gaya rambut dan seed barber
+Backend/                  Placeholder (.gitkeep), bukan server aktif
+src/                      File service lama; bukan entry point API aktif
+```
 
----
+```text
+Flutter (Customer / Admin)
+  -- HTTP/JSON; Bearer token untuk endpoint terautentikasi -->
+Express REST API (API/src)
+  -- SQL melalui node-postgres (pg) -->
+PostgreSQL (database cukurin_db)
+```
 
-## 1. Judul Project
+Flutter menyimpan access token login menggunakan secure storage. API menangani
+autentikasi, validasi, dan aturan bisnis; PostgreSQL menyimpan data aplikasi.
+API memeriksa koneksi database saat startup, tetapi tidak menjalankan migration
+secara otomatis. `Backend/` hanya berisi placeholder; server aktif adalah
+`API/src/server.js`. Folder root `src/` bukan entry point server.
 
-Perancangan Aplikasi Mobile Manajemen Reservasi dan Antrean Barbershop Berbasis Flutter dengan Estimasi Waktu Tunggu Otomatis.
+## Teknologi dan prasyarat
 
-## 2. Abstrak
-
-CukurIn merupakan aplikasi mobile yang dirancang untuk membantu proses reservasi dan pengelolaan antrean pada layanan barbershop. Permasalahan antrean yang tidak terorganisasi dan ketidakpastian waktu tunggu menjadi latar belakang pengembangan aplikasi ini.
-
-Aplikasi dikembangkan menggunakan Flutter sebagai teknologi frontend, Node.js dan Express.js sebagai API dan backend, serta PostgreSQL sebagai sistem manajemen basis data. Sistem menyediakan fitur reservasi layanan, pemilihan barber, pemantauan antrean, riwayat pemesanan, ulasan, dan pengelolaan layanan.
-
-Fitur unggulan CukurIn adalah Smart Queue yang digunakan untuk memperkirakan waktu tunggu pelanggan berdasarkan durasi layanan dan jumlah antrean pada masing-masing barber. Selain itu, aplikasi dilengkapi dengan QR check-in, sistem poin loyalitas, voucher, serta rekomendasi gaya rambut berdasarkan bentuk wajah dan jenis rambut.
-
-Pengembangan aplikasi ini diharapkan dapat meningkatkan efisiensi pengelolaan reservasi, membantu pelanggan memperoleh informasi antrean secara lebih jelas, serta mendukung digitalisasi operasional barbershop.
-
-**Kata Kunci:** Barbershop, Flutter, Reservasi, Smart Queue, Estimasi Waktu Tunggu.
-
-## 3. Teknologi yang Digunakan
-
-| Komponen | Teknologi |
+| Komponen | Versi / catatan |
 |---|---|
-| Frontend | Flutter |
-| State Management | Provider |
-| HTTP Client | Dio |
-| API | Node.js, Express.js |
-| Authentication | JWT |
-| API Documentation | Swagger |
-| Backend | Node.js |
-| Database | PostgreSQL |
+| Flutter | Flutter 3.47.2 dan Dart 3.13.2 digunakan untuk pemeriksaan di workspace ini. |
+| Dart SDK | `Frontend/pubspec.yaml` mensyaratkan `^3.13.2`. |
+| Node.js | Node.js 18 atau lebih baru (Express 5 mensyaratkan Node >=18); workspace ini menggunakan Node 26.13.1. |
+| npm | API memakai `package-lock.json` lockfile v3; workspace ini menggunakan npm 11.20.0. |
+| Express | 5.3.0; dependency API dikunci melalui `API/package-lock.json`. |
+| PostgreSQL | Versi mayor tidak dipatok oleh repository. Gunakan PostgreSQL 13+ untuk fungsi `gen_random_uuid()` yang dipakai schema. |
+| `psql` | Diperlukan untuk membuat database dan menerapkan file SQL migration. |
+| Chrome / Android Emulator | Opsional, untuk menjalankan Flutter pada target tersebut. |
 
-## 4. Fitur Utama
+Flutter package utama yang dideklarasikan adalah `http`, `flutter_secure_storage`,
+dan `google_fonts`. API menggunakan `pg` untuk koneksi PostgreSQL serta
+`swagger-jsdoc` dan `swagger-ui-express` untuk dokumentasi API. Repository tidak
+menyediakan konfigurasi Docker Compose.
 
-- Authentication dengan JWT untuk registrasi, login, dan profil pengguna.
-- Manajemen layanan dan barber, termasuk pengelolaan jadwal.
-- Booking dengan validasi jadwal dan perubahan status.
-- Manajemen antrean dengan estimasi waktu mulai/selesai (Smart ETA).
-- QR check-in untuk antrean.
-- Review dan rating barber.
-- Voucher persentase atau potongan tetap dengan kuota global.
-- Loyalty Points dihitung dari total booking setelah diskon.
+## Menyiapkan API dan PostgreSQL
 
-## 5. Struktur Repository
+Langkah berikut ditujukan untuk database development baru. Jangan jalankan
+ulang seluruh migration pada database yang telah berisi data.
 
-- `API/` - REST API Node.js/Express, test, migration, seed, dan dokumentasi Swagger.
-- `Frontend/` - Saat ini hanya berisi `.gitkeep`; source Flutter belum ada di repository.
-- `Backend/` - Saat ini hanya berisi `.gitkeep`; source backend terpisah belum ada di repository.
+1. Pasang dan jalankan PostgreSQL. Di Windows, pastikan service PostgreSQL
+   berjalan (misalnya melalui aplikasi **Services**). Pastikan command-line
+   client `psql` tersedia.
+2. Dari PowerShell pada root repository, pasang dependency dan buat konfigurasi
+   lokal:
 
-## 6. API yang Tersedia
+   ```powershell
+   Set-Location .\API
+   npm ci
+   Copy-Item .env.example .env
+   ```
 
-Daftar berikut mengikuti route yang terpasang di `API/src/app.js` dan spesifikasi Swagger. Endpoint yang diberi tanda **JWT** memerlukan `Authorization: Bearer <token>`; pembatasan role diterapkan sesuai route.
+3. Edit `API/.env` hanya di komputer lokal. Isi konfigurasi koneksi database
+   (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`) sesuai PostgreSQL
+   Anda, dan tetapkan `JWT_SECRET` dengan nilai acak yang kuat. `PORT` memilih
+   port API (default server: `3000`). Pengaturan lain yang tersedia antara lain
+   `JWT_EXPIRES_IN`, `BUSINESS_TIME_ZONE`, dan `LOYALTY_RUPIAH_PER_POINT`.
 
-| Fitur | Method dan endpoint | Akses/catatan |
-|---|---|---|
-| Health | `GET /` | Status singkat API. |
-| Health | `GET /api/health` | Memeriksa koneksi PostgreSQL. |
-| Authentication | `POST /api/auth/register` | Registrasi customer. |
-| Authentication | `POST /api/auth/login` | Login dan memperoleh JWT. |
-| Authentication | `GET /api/auth/me` | JWT; profil pengguna aktif. |
-| Services | `GET /api/services`, `GET /api/services/:id` | Membaca layanan aktif. |
-| Services | `POST /api/services`, `PUT /api/services/:id`, `DELETE /api/services/:id` | JWT; admin. |
-| Barber | `GET /api/barbers`, `GET /api/barbers/:id` | Membaca barber aktif dan detailnya. |
-| Barber | `GET /api/barbers/admin` | JWT; admin, termasuk akun nonaktif. |
-| Barber | `POST /api/barbers`, `PUT /api/barbers/:id`, `DELETE /api/barbers/:id` | JWT; admin. |
-| Schedule | `GET /api/barbers/:barberId/schedules` | Membaca jadwal barber. |
-| Schedule | `POST /api/barbers/:barberId/schedules`, `PATCH /api/barbers/:barberId/schedules/:scheduleId`, `DELETE /api/barbers/:barberId/schedules/:scheduleId` | JWT; admin. |
-| Booking | `GET /api/bookings`, `POST /api/bookings`, `GET /api/bookings/:id` | JWT; akses dibatasi berdasarkan role dan kepemilikan. |
-| Booking | `PATCH /api/bookings/:id/cancel` | JWT; customer, mengikuti aturan status booking. |
-| Booking | `PATCH /api/bookings/:id/status` | JWT; barber atau admin, mengikuti aturan status booking. |
-| Voucher | `GET /api/vouchers`, `GET /api/vouchers/:id`, `POST /api/vouchers`, `PATCH /api/vouchers/:id` | JWT; admin. PATCH mengubah detail atau mengaktifkan/menonaktifkan voucher. |
-| Voucher | `POST /api/vouchers/validate` | JWT; customer mengirim `code` dan `items`; backend menghitung harga dari layanan aktif. Tidak memesan kuota. |
-| Voucher | `POST /api/bookings` dengan `voucher_code` opsional | JWT; customer. Harga dan diskon dihitung backend; voucher divalidasi ulang serta kuota dikonsumsi dalam transaksi booking. |
-| Queue / Smart ETA | `GET /api/queues/my`, `GET /api/queues/:id` | JWT; antrean customer/detail sesuai role dan kepemilikan. Detail antrean memuat estimasi waktu. |
-| Queue | `GET /api/barbers/:barberId/queues/today` | JWT; barber yang ditugaskan atau admin. |
-| QR check-in | `POST /api/queues/check-in` | JWT; customer mengirim QR token. |
-| QR check-in | `PATCH /api/queues/:id/check-in` | JWT; customer check-in antrean berdasarkan ID dan QR token. |
-| Queue lifecycle | `PATCH /api/queues/:id/call`, `PATCH /api/queues/:id/start`, `PATCH /api/queues/:id/complete`, `PATCH /api/queues/:id/cancel` | JWT; role dan transisi status mengikuti aturan masing-masing route. |
-| Review & Rating | `POST /api/reviews` | JWT; customer dapat mengulas booking yang memenuhi syarat. |
-| Review & Rating | `GET /api/reviews/barber/:barberId` | Daftar review dan rating barber. |
-| Review & Rating | `GET /api/reviews/my` | JWT; review customer. |
-| Review & Rating | `GET /api/reviews/:id` | JWT; detail sesuai role dan kepemilikan. |
-| Loyalty Points | `GET /api/loyalty/balance` | JWT; saldo customer yang login. |
-| Loyalty Points | `GET /api/loyalty/history?limit=50&offset=0` | JWT; riwayat customer yang login, `limit` maksimum 100. |
-| Loyalty Points | `POST /api/loyalty/redeem` | JWT; body `{ "points": 10 }`, jumlah harus integer positif dan tidak boleh melebihi saldo. |
+   Buat nilai secret secara lokal, misalnya dengan Node.js:
 
-Smart ETA merupakan data pada respons antrean, bukan endpoint terpisah. Check-in memvalidasi QR token; route tidak mendokumentasikan pembuatan gambar QR. Tidak ada endpoint `GET /api/queues` umum pada route saat ini. Loyalty selalu mengambil `user_id` dari JWT, bukan dari request.
+   ```powershell
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   ```
 
-Poin diberikan satu kali ketika booking berstatus `completed`: `floor(total_price / LOYALTY_RUPIAH_PER_POINT)`. Default konfigurasi adalah `LOYALTY_RUPIAH_PER_POINT=10000`, sehingga satu poin diberikan per setiap Rp10.000 pada `bookings.total_price`; pecahan dibulatkan ke bawah dan hasil nol tidak dicatat. Transaksi earn menyimpan poin positif, sedangkan redeem menyimpan poin negatif pada ledger. `cancelled` dan `no_show` tidak memperoleh poin.
+   Masukkan hasilnya langsung ke file lokal Anda; jangan menaruhnya di README,
+   issue, screenshot, atau Git. Jangan membagikan isi `.env`. File template
+   `.env.example` berisi contoh konfigurasi, bukan konfigurasi database Anda.
 
-Kode voucher dipangkas spasi tepinya dan diubah menjadi uppercase. Voucher hanya berlaku pada periode mulai (inklusif) sampai waktu berakhir (eksklusif), dan minimum transaksi (jika tidak diisi, Rp0) dibandingkan dengan subtotal layanan sebelum diskon. Diskon percentage dibulatkan half-up ke dua desimal dan dapat dibatasi dengan `max_discount`; diskon fixed tidak dapat melebihi subtotal sehingga total tidak negatif. Batas penggunaan global wajib ditentukan saat voucher dibuat. Kuota dikonsumsi hanya ketika booking berhasil dibuat, bukan saat validasi; pembatalan booking mengembalikan satu kuota dalam transaksi yang sama, sedangkan `no_show` tidak. `bookings.total_price` menyimpan total setelah diskon, sehingga Loyalty Points tetap memakai nilai neto tersebut. Schema migration 011 sudah menyediakan kolom yang diperlukan; Stage E3 tidak menambahkan migration.
+4. Buat database kosong. Sesuaikan variabel PowerShell berikut agar sama dengan
+   koneksi lokal yang Anda tetapkan di `API/.env`; port `5433` adalah nilai
+   contoh template dan dapat berbeda pada instalasi PostgreSQL Anda.
 
-Dokumentasi Swagger tersedia setelah API berjalan di `http://localhost:3000/api-docs`.
+   ```powershell
+   $DbHost = '127.0.0.1'
+   $DbPort = 5433
+   $DbUser = 'postgres'
+   $DbName = 'cukurin_db'
 
-### Menyiapkan dan menjalankan API
+   psql -h $DbHost -p $DbPort -U $DbUser -d postgres `
+     -c "CREATE DATABASE $DbName;"
+   if ($LASTEXITCODE -ne 0) { throw 'Pembuatan database gagal.' }
+   ```
 
-Gunakan Node.js/npm yang kompatibel dengan dependency project dan PostgreSQL yang dapat diakses dari mesin lokal.
+   `psql` dapat meminta password database secara interaktif.
+
+5. Terapkan migration SQL secara berurutan ke database kosong. Repository belum
+   menyediakan migration runner umum; server API tidak menerapkan migration
+   otomatis. Perintah ini mengirim urutan file `001`–`020` ke satu sesi `psql`
+   dan berhenti jika terjadi error:
+
+   ```powershell
+   $MigrationCommands = Get-ChildItem .\database\migrations\*.sql |
+     Sort-Object Name |
+     ForEach-Object { '\i "' + $_.FullName.Replace('\', '/') + '"' }
+
+   $MigrationCommands | psql -h $DbHost -p $DbPort -U $DbUser `
+     -d $DbName -v ON_ERROR_STOP=1
+   if ($LASTEXITCODE -ne 0) { throw 'Penerapan migration gagal.' }
+   ```
+
+   Migration mencakup user, barber, layanan, jadwal, booking, antrean,
+   review, gaya rambut, portfolio, voucher, loyalty, pembayaran, notifikasi,
+   lifecycle antrean, time-off, relasi barber-layanan, status pembayaran, dan
+   dukungan antrean walk-in.
+
+   **Catatan migration:** jalankan rangkaian SQL ini hanya sekali untuk database
+   baru yang kosong. Perintah tersebut tidak mencatat versi ke tabel
+   `schema_migrations`; tidak ada migration umum atau file migration yang
+   membuat tabel ledger tersebut. Script khusus
+   `scripts/applyQueueMigration015.js` dan `scripts/applyWalkInMigration020.js`
+   mengharapkan tabel/entri ledger yang sudah tersedia, sehingga bukan pengganti
+   langkah initial setup di atas. Untuk database yang sudah berisi data, jangan
+   mengulang seluruh SQL atau menjalankan script khusus tanpa memeriksa skema
+   dan riwayatnya terlebih dahulu. Script 020 juga menolak target selain
+   PostgreSQL lokal `127.0.0.1:5433/cukurin_db`.
+
+6. (Opsional) Masukkan data awal layanan dengan `psql` dari folder `API`:
+
+   ```powershell
+   psql -h $DbHost -p $DbPort -U $DbUser -d $DbName `
+     -v ON_ERROR_STOP=1 -f .\database\seeds\001_seed_services.sql
+   ```
+
+   Untuk katalog referensi gaya rambut, jalankan seed terpisah:
+
+   ```powershell
+   psql -h $DbHost -p $DbPort -U $DbUser -d $DbName `
+     -v ON_ERROR_STOP=1 -f .\database\seeds\002_seed_hairstyles.sql
+   ```
+
+   Seed barber tersedia melalui `npm run seed:barber`. Seed ini memerlukan
+   `SEED_BARBER_NAME`, `SEED_BARBER_EMAIL`, `SEED_BARBER_PHONE`, dan
+   `SEED_BARBER_PASSWORD` yang diatur secara lokal di `.env`. Seed tersebut
+   membuat profil barber, tetapi tidak menambahkan jadwal mingguannya. Agar
+   barber memiliki slot yang dapat dipilih, jadwal juga harus dikonfigurasi.
+   Jadwal dibuat melalui endpoint admin `POST /api/barbers/:barberId/schedules`
+   yang didokumentasikan di Swagger dan memerlukan akun admin. Script
+   `API/scripts/bootstrapAdmin.js` dibatasi untuk database test tertentu, bukan
+   alur provisioning admin umum.
+
+   Untuk membuat admin pertama pada database utama yang bernama `cukurin_db`,
+   dari folder `API` jalankan `npm run admin:provision:first`. Script meminta
+   konfirmasi nama database, lalu memeriksa nama database dari koneksi aktual
+   sebelum membuat akun. Password dimasukkan secara tersembunyi. Script berhenti
+   jika admin sudah ada atau email/nomor telepon sudah digunakan; akun yang ada
+   tidak dipromosikan atau diubah. Pastikan juga konfigurasi koneksi mengarah ke
+   server PostgreSQL utama yang benar—nama database saja tidak membedakan cluster
+   yang berbeda.
+
+   Setelah admin tersedia, gunakan endpoint admin untuk membuat barber dan
+   layanan, atur layanan yang didukung setiap barber, lalu tambahkan jadwal
+   kerja. Akun atau seed barber tidak otomatis mendapat jadwal, dan jadwal harus
+   mencakup tanggal serta durasi layanan yang akan diuji. Seed layanan dan gaya
+   rambut hanya mengisi katalog awal; seed tersebut tidak membuat barber,
+   admin, atau jadwal.
+
+7. Jalankan API dari folder `API`:
+
+   ```powershell
+   npm start
+   ```
+
+   API memeriksa koneksi PostgreSQL saat startup. Periksa
+   `http://localhost:3000/api/health`; endpoint ini merespons sukses hanya
+   ketika API dan database terhubung. Untuk mode watch tersedia `npm run dev`.
+
+## Menjalankan Flutter
+
+Dari PowerShell pada root repository:
 
 ```powershell
-cd API
-npm ci
-Copy-Item .env.example .env
+Set-Location .\Frontend
+flutter pub get
+flutter devices
 ```
 
-Edit `API/.env` secara lokal: isi konfigurasi PostgreSQL dan ganti `JWT_SECRET` dengan nilai acak yang kuat. Sesuaikan nilai contoh, termasuk port database, dengan lingkungan Anda. Jangan commit atau membagikan `.env`; file tersebut diabaikan Git.
-
-Untuk database baru yang masih kosong, buat database terlebih dahulu, lalu jalankan semua file SQL secara berurutan. Contoh PowerShell berikut memakai nilai contoh `.env.example`; sesuaikan koneksi dengan database Anda. `psql` akan meminta password bila diperlukan.
+Jalankan target yang tersedia:
 
 ```powershell
-$dbHost = "127.0.0.1"
-$dbPort = "5433"
-$dbName = "cukurin_db"
-$dbUser = "postgres"
-
-Get-ChildItem .\database\migrations\*.sql |
-  Sort-Object Name |
-  ForEach-Object {
-    psql -h $dbHost -p $dbPort -U $dbUser -d $dbName `
-      -v ON_ERROR_STOP=1 -f $_.FullName
-    if ($LASTEXITCODE -ne 0) {
-      throw "Migration gagal: $($_.Name)"
-    }
-  }
+flutter run -d chrome
 ```
 
-**Jangan jalankan ulang seluruh urutan tersebut pada database yang sudah berisi data.** Backup dahulu, periksa schema dan riwayat migration aktual, lalu terapkan hanya perubahan yang belum ada. Repository ini belum menyediakan migration runner/ledger umum; `API/scripts/applyQueueMigration015.js` hanya menangani migration 015 dan mengharapkan tabel `schema_migrations` sudah tersedia. Jangan jalankan helper itu sebelum memastikan prasyarat dan kondisi database.
-
-Database Stage E2 yang sudah menerapkan migration 001–015 hanya memerlukan migration 016 berikut, bukan menjalankan ulang migration lama:
+Untuk Android Emulator, mulai emulator dari Android Studio atau `flutter
+emulators`, lalu gunakan device ID yang ditampilkan `flutter devices`:
 
 ```powershell
-psql -h 127.0.0.1 -p 5433 -U postgres -d cukurin_db `
-  -v ON_ERROR_STOP=1 -f .\database\migrations\016_unique_loyalty_earn_per_booking.sql
+$DeviceId = 'emulator-5554' # ganti dengan device ID dari flutter devices
+flutter run -d $DeviceId
 ```
 
-Sesuaikan parameter koneksi dengan database lokal; `psql` dapat meminta password. Migration 016 menambahkan unique partial index agar satu booking hanya memiliki satu transaksi `earn`. Jika database mungkin sudah berisi transaksi poin, periksa duplikasi `earn` terlebih dahulu dan evaluasi secara manual sebelum membuat index; jangan menghapus atau menggabungkan data secara otomatis.
+Pastikan API sudah berjalan terlebih dahulu.
 
-Voucher menggunakan schema yang telah dibuat migration 011; tidak ada migration tambahan untuk Stage E3.
+### URL API untuk target Flutter
 
-Setelah database siap, jalankan API:
+Konfigurasi ada di `Frontend/lib/core/config/api_config.dart`.
+
+| Target | URL debug default |
+|---|---|
+| Chrome / Flutter Web | `http://localhost:3000/api/` |
+| Android Emulator | `http://10.0.2.2:3000/api/` |
+
+`10.0.2.2` adalah alamat host komputer dari Android Emulator; `localhost` di
+emulator menunjuk ke emulator itu sendiri. Untuk port berbeda atau perangkat
+fisik, berikan URL API yang dapat dijangkau perangkat:
 
 ```powershell
-npm start
+flutter run -d chrome `
+  --dart-define=CUKURIN_API_BASE_URL=http://localhost:3000/api/
+
+$DeviceId = 'emulator-5554' # ganti dengan device ID dari flutter devices
+flutter run -d $DeviceId `
+  --dart-define=CUKURIN_API_BASE_URL=http://10.0.2.2:3000/api/
 ```
 
-Server memeriksa koneksi database saat startup. Mode pengembangan tersedia melalui `npm run dev`.
+Gunakan alamat IP LAN komputer untuk perangkat fisik dan pastikan firewall
+mengizinkan koneksi. Build non-debug mewajibkan `CUKURIN_API_BASE_URL` dan
+memvalidasi agar menggunakan HTTPS.
 
-### Test
+## Fitur Customer
+
+- Registrasi, login, pemulihan sesi, dan logout.
+- Dashboard berisi reservasi aktif, layanan, barber, dan notifikasi.
+- Reservasi: pilih satu atau beberapa layanan → pilih barber → pilih tanggal
+  dan jam → periksa ringkasan → konfirmasi. Server memvalidasi ulang
+  ketersediaan saat request dikirim.
+- Status reservasi dan riwayat booking.
+- Nomor antrean dan Smart ETA (perkiraan waktu mulai/selesai) ditampilkan
+  ketika data antrean tersedia dari API. Booking yang masih menunggu konfirmasi
+  dapat belum memiliki nomor antrean atau estimasi.
+- Notifikasi dalam aplikasi menampilkan pemberitahuan reservasi dan perubahan
+  antrean yang dikirim oleh API.
+- Halaman akun menampilkan nama, email, dan nomor telepon.
+
+Gaya rambut tersedia sebagai katalog referensi. Booking dibuat untuk satu
+pelanggan; estimasi antrean bersumber dari data API dan bukan penyelesaian
+layanan otomatis.
+
+## Fitur Admin
+
+Admin menggunakan aplikasi Flutter yang sama. Setelah login, aplikasi
+mengarahkan akun ber-role `admin` ke dashboard Admin; tidak ada aplikasi atau
+perintah run terpisah. Untuk membuat admin pertama pada database development,
+ikuti langkah provisioning di bagian setup API.
+
+- Dashboard menampilkan ringkasan operasional dari data API dan pengingat
+  reservasi pending. Pengingat ini bukan push notification; jumlahnya berasal
+  dari reservasi yang masih menunggu konfirmasi.
+- Reservasi: lihat daftar dan detail, bedakan sumber Online/Walk-in, lalu
+  konfirmasi atau batalkan sesuai status. Admin juga dapat mencatat check-in,
+  memulai dan menyelesaikan layanan, serta mengonfirmasi pembayaran tunai.
+  Penyelesaian layanan menunggu pembayaran tunai sebelum booking berstatus
+  selesai.
+- Walk-in: daftarkan pelanggan tanpa akun, pilih layanan dan barber manual
+  atau otomatis. Walk-in masuk ke antrean yang sama dengan reservasi online.
+- Barber dan layanan: kelola data serta status aktif, atur layanan yang dapat
+  dikerjakan setiap barber, dan atur jadwal mingguan serta jam kerja.
+
+Sistem juga menyediakan API untuk voucher, review, loyalty, portfolio,
+notifikasi, gaya rambut, dan lifecycle/check-in antrean. Ketersediaan endpoint
+tidak berarti setiap kapabilitas tersebut memiliki layar Flutter untuk semua
+role.
+
+## Troubleshooting Windows
+
+### API gagal terhubung ke PostgreSQL
+
+- Pastikan PostgreSQL berjalan dan port, host, nama database, user, serta
+  password di `API/.env` cocok. Template lokal menggunakan
+  `127.0.0.1:5433/cukurin_db`; instalasi PostgreSQL lain dapat memakai port
+  berbeda.
+- Periksa port dari PowerShell:
+
+  ```powershell
+  Test-NetConnection 127.0.0.1 -Port 5433
+  ```
+
+- Verifikasi koneksi dan target database dengan `psql`:
+
+  ```powershell
+  psql -h 127.0.0.1 -p 5433 -U postgres -d cukurin_db `
+    -c "SELECT current_database(), inet_server_port();"
+  ```
+
+- Jika `psql` tidak dikenali, tambahkan folder `bin` instalasi PostgreSQL ke
+  `PATH`, atau jalankan `psql.exe` menggunakan path lengkap.
+- `GET http://localhost:3000/api/health` harus mengembalikan status sukses dan
+  `database: "connected"`. Jika API tidak bisa start, pastikan `.env` tersedia
+  di `API/` dan `JWT_SECRET` sudah diganti dengan nilai lokal yang kuat.
+
+### Flutter tidak dapat mengakses API
+
+- Pastikan API sedang berjalan dan periksa URL base yang dikonfigurasi.
+- Gunakan `localhost` untuk Flutter Web/Chrome; gunakan `10.0.2.2` untuk Android
+  Emulator. Pada perangkat fisik, gunakan IP LAN komputer dan izinkan koneksi
+  API pada firewall.
+- Pastikan URL berakhiran `/api/`. Untuk port/host khusus, berikan
+  `CUKURIN_API_BASE_URL` dengan `--dart-define` seperti contoh di atas.
+- Build non-debug menolak HTTP; siapkan endpoint HTTPS dan berikan URL tersebut
+  secara eksplisit.
+
+### Tidak ada barber atau slot reservasi
+
+- Seed `001_seed_services.sql` hanya mengisi layanan; seed itu tidak membuat
+  akun barber.
+- Buat barber melalui dashboard Admin atau gunakan seed barber dengan variabel
+  yang valid. Atur juga layanan barber dan jadwal mingguan. Tanpa jadwal yang
+  mencakup tanggal serta durasi layanan, barber tidak memiliki slot yang dapat
+  dipesan.
+
+### Migration gagal atau muncul error objek sudah ada
+
+- Pastikan database target memang database development baru dan belum memuat
+  migration. Jangan menjalankan semua file SQL berulang kali.
+- Pada database lama, periksa skema dan riwayat sebelum perubahan. Repository
+  tidak menyediakan runner/ledger migration generik; error tersebut bukan
+  alasan untuk menghapus atau membuat ulang database secara otomatis.
+
+## Dokumentasi API dan pengujian
+
+Setelah API berjalan, Swagger UI tersedia di:
+
+**http://localhost:3000/api-docs**
+
+Swagger mendokumentasikan route API yang terpasang, termasuk skema request,
+response, dan autentikasi. Flutter customer saat ini menggunakan antara lain:
+
+| Kegunaan | Endpoint |
+|---|---|
+| Registrasi, login, profil | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` |
+| Layanan dan barber | `GET /api/services`, `GET /api/barbers`, `GET /api/barbers/:barberId/schedules` |
+| Reservasi | `GET /api/bookings`, `POST /api/bookings`, `GET /api/bookings/:id` |
+| Antrean customer | `GET /api/queues/my` |
+| Notifikasi | `GET /api/notifications`, `PATCH /api/notifications/:id/read` |
+
+Jalankan test API dari `API/`:
 
 ```powershell
 npm test
 ```
 
-Test PostgreSQL integration dilewati secara default. Untuk menjalankannya, gunakan database test terisolasi yang sudah dimigrasikan—jangan gunakan database produksi—dan set flag yang sesuai:
+Jalankan analisis dan test Flutter dari `Frontend/`:
 
 ```powershell
-$env:RUN_POSTGRES_INTEGRATION = "1"
-node --test test/queuePostgres.integration.test.js
-Remove-Item Env:RUN_POSTGRES_INTEGRATION
-
-$env:RUN_POSTGRES_REVIEW_INTEGRATION = "1"
-node --test test/reviewPostgres.integration.test.js
-Remove-Item Env:RUN_POSTGRES_REVIEW_INTEGRATION
-
-$env:RUN_POSTGRES_LOYALTY_INTEGRATION = "1"
-node --test test/loyaltyPostgres.integration.test.js
-Remove-Item Env:RUN_POSTGRES_LOYALTY_INTEGRATION
-
-$env:RUN_POSTGRES_VOUCHER_INTEGRATION = "1"
-node --test test/voucherPostgres.integration.test.js
-Remove-Item Env:RUN_POSTGRES_VOUCHER_INTEGRATION
+flutter analyze
+flutter test
 ```
 
-Integration loyalty memerlukan migration 016; integration voucher memerlukan migration 011–016. Gunakan database test terisolasi yang sudah dimigrasikan. Test membuat fixture dengan identitas unik dan hanya membersihkan row fixture yang dibuatnya; jangan arahkan ke database produksi.
-
-### Audit dependency
-
-`API/audit-report.json` adalah laporan tersimpan dan tidak dihapus. Laporan tersebut mencatat 8 temuan pada saat dibuat (5 high dan 3 moderate); angka ini dapat kedaluwarsa. Jika memerlukan status terkini, jalankan `npm audit` dari folder `API` dan evaluasi hasilnya sebelum memperbarui dependency.
-
-## 7. Status Pengembangan
-
-Source API untuk authentication, barber dan schedule management, booking, voucher/discount, queue/Smart ETA, QR check-in, review dan rating, serta loyalty points tersedia di repository. Source Flutter dan backend terpisah belum tersedia pada folder `Frontend/` dan `Backend/` saat ini; keduanya hanya berisi `.gitkeep`.
-
-Opsional, untuk membuat atau memperbarui satu akun barber seed, isi `SEED_BARBER_NAME`, `SEED_BARBER_EMAIL`, `SEED_BARBER_PHONE`, dan `SEED_BARBER_PASSWORD` di `API/.env`, lalu jalankan dari folder `API/`:
-
-```powershell
-npm run seed:barber
-```
-
-Seed meng-hash password dengan bcryptjs dan menggunakan transaksi. Jangan menyimpan credential seed di Git.
+Test integrasi PostgreSQL membutuhkan database test yang disiapkan terpisah;
+lihat test dan konfigurasi terkait sebelum menjalankannya. Jangan jalankan test
+integrasi terhadap database produksi.

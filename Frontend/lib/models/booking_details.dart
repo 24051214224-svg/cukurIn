@@ -11,6 +11,7 @@ class BookingDetails {
     required this.startAt,
     required this.endAt,
     required this.status,
+    required this.source,
     required this.totalPrice,
     required this.voucherId,
     required this.voucherCode,
@@ -25,13 +26,14 @@ class BookingDetails {
     return BookingDetails(
       id: requiredJsonString(json, 'id'),
       bookingCode: requiredJsonString(json, 'booking_code'),
-      customerId: requiredJsonString(json, 'customer_id'),
+      customerId: optionalJsonString(json, 'customer_id'),
       customerName: requiredJsonString(json, 'customer_name'),
       barberId: requiredJsonString(json, 'barber_id'),
       barberName: requiredJsonString(json, 'barber_name'),
       startAt: requiredJsonDateTime(json, 'start_at'),
       endAt: requiredJsonDateTime(json, 'end_at'),
       status: requiredJsonString(json, 'status'),
+      source: optionalJsonString(json, 'source') ?? 'online',
       totalPrice: requiredJsonDouble(json, 'total_price'),
       voucherId: optionalJsonString(json, 'voucher_id'),
       voucherCode: optionalJsonString(json, 'voucher_code'),
@@ -47,13 +49,14 @@ class BookingDetails {
 
   final String id;
   final String bookingCode;
-  final String customerId;
+  final String? customerId;
   final String customerName;
   final String barberId;
   final String barberName;
   final DateTime startAt;
   final DateTime endAt;
   final String status;
+  final String source;
   final double totalPrice;
   final String? voucherId;
   final String? voucherCode;

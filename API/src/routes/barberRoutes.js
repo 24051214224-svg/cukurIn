@@ -2,6 +2,9 @@ const express = require("express");
 const {
   getBarbers,
   getBarbersForAdmin,
+  getBarberServices,
+  assignBarberService,
+  removeBarberService,
   getBarberById,
   createBarber,
   updateBarber,
@@ -26,10 +29,35 @@ const {
   getBarberPortfolios,
   getBarberPortfolioById,
 } = require("../controllers/portfolioController");
+const { listBarberStatuses } = require("../controllers/barberStatusController");
 
 const router = express.Router();
 
 router.get("/", getBarbers);
+router.get(
+  "/status",
+  authenticateToken,
+  authorizeRoles("customer"),
+  listBarberStatuses
+);
+router.get(
+  "/:barberId/services",
+  authenticateToken,
+  authorizeRoles("admin", "customer"),
+  getBarberServices
+);
+router.post(
+  "/:barberId/services",
+  authenticateToken,
+  authorizeRoles("admin"),
+  assignBarberService
+);
+router.delete(
+  "/:barberId/services/:serviceId",
+  authenticateToken,
+  authorizeRoles("admin"),
+  removeBarberService
+);
 router.get("/:barberId/portfolios", getBarberPortfolios);
 router.get(
   "/:barberId/portfolios/:portfolioId",

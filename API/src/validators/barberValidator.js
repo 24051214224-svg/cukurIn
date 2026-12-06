@@ -2,6 +2,17 @@ const { z } = require("zod");
 const { dateOnlySchema } = require("./dateOnlyValidator");
 
 const barberIdSchema = z.string().uuid();
+const serviceIdSchema = z.string().uuid();
+const serviceIdsQuerySchema = z
+  .string()
+  .transform((value) => value.split(","))
+  .pipe(z.array(serviceIdSchema).min(1).max(10))
+  .refine((serviceIds) => new Set(serviceIds).size === serviceIds.length, {
+    message: "ID layanan tidak boleh duplikat",
+  });
+const assignBarberServiceSchema = z
+  .object({ service_id: serviceIdSchema })
+  .strict();
 
 const nameSchema = z.string().trim().min(3).max(100);
 const emailSchema = z
@@ -27,6 +38,7 @@ const listBarbersQuerySchema = z
       .transform((value) => value === "true")
       .optional(),
     date: dateOnlySchema.optional(),
+    service_ids: serviceIdsQuerySchema.optional(),
   })
   .strict();
 
@@ -62,6 +74,7 @@ const updateBarberSchema = z
 
 module.exports = {
   barberIdSchema,
+  assignBarberServiceSchema,
   listBarbersQuerySchema,
   createBarberSchema,
   updateBarberSchema,

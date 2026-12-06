@@ -82,6 +82,23 @@ const notifyBookingCancelled = async (
   );
 };
 
+const notifyBookingNoShow = async (
+  client,
+  { customerId, bookingCode, queueNumber }
+) => {
+  assertBookingContext({ customerId, bookingCode });
+  if (!Number.isInteger(queueNumber) || queueNumber < 1) {
+    throw new Error("Queue number is required for no-show notification");
+  }
+  await insertNotifications(
+    client,
+    [customerId],
+    "Reservasi no-show",
+    `Reservasi ${bookingCode} ditandai no-show karena check-in tidak dilakukan dalam 10 menit. Silakan buat reservasi baru untuk mengambil antrean kembali.`,
+    "booking"
+  );
+};
+
 const queueNotificationContent = {
   called: {
     title: "Antrean dipanggil",
@@ -127,5 +144,6 @@ module.exports = {
   notifyBookingCreated,
   notifyBookingConfirmed,
   notifyBookingCancelled,
+  notifyBookingNoShow,
   notifyQueueStatus,
 };

@@ -119,6 +119,7 @@ const configureCreateTransaction = ({
       duration_minutes: 30,
     },
   ],
+  barberServices,
   schedules = [{ id: "available-schedule" }],
   conflicts = [],
   timeOff = false,
@@ -145,6 +146,13 @@ const configureCreateTransaction = ({
     if (sql.includes("FOR UPDATE OF b, u")) {
       return { rows: barber ? [barber] : [] };
     }
+    if (sql.includes("FROM barber_services")) {
+      return {
+        rows: (barberServices ?? services).map((service) => ({
+          service_id: service.service_id ?? service.id,
+        })),
+      };
+    }
     if (sql.includes("FROM services")) {
       return { rows: services };
     }
@@ -161,7 +169,9 @@ const configureCreateTransaction = ({
       return { rows: schedules };
     }
     if (sql.includes("FROM bookings") && sql.includes("status IN")) {
-      return { rows: conflicts };
+      return {
+        rows: typeof conflicts === "function" ? conflicts(params) : conflicts,
+      };
     }
     if (sql.includes("INSERT INTO bookings")) {
       insertedBookingId = bookingId;
@@ -323,6 +333,12 @@ test("customer creates a booking using database service price and duration", asy
     30,
   ]);
   assert.match(serviceLookup.sql, /is_active = TRUE/);
+  assert.match(
+    transactionCalls.find((call) =>
+      call.sql.includes("FROM barber_services")
+    ).sql,
+    /FOR SHARE OF barber_service, s/
+  );
   assert.equal(transactionCalls[0].sql, "BEGIN");
   assert.equal(transactionCalls.at(-1).sql, "COMMIT");
 });
@@ -371,6 +387,35 @@ test("rejects a booking when the barber is on leave for its Jakarta date", async
     false
   );
   assert.equal(transactionCalls.at(-1).sql, "ROLLBACK");
+});
+
+test("rejects booking services not assigned to the selected barber", async () => {
+  const secondServiceId = "79877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8";
+  await assertRejectedBookingWithoutInsert(
+    createRequestBody({
+      items: [
+        { service_id: serviceId, quantity: 1 },
+        { service_id: secondServiceId, quantity: 1 },
+      ],
+    }),
+    {
+      services: [
+        {
+          id: serviceId,
+          service_name: "Haircut",
+          price: "25000.00",
+          duration_minutes: 30,
+        },
+        {
+          id: secondServiceId,
+          service_name: "Beard trim",
+          price: "10000.00",
+          duration_minutes: 15,
+        },
+      ],
+      barberServices: [{ id: serviceId }],
+    }
+  );
 });
 
 test("equivalent booking instants with different offsets have the same result", async () => {
@@ -653,6 +698,77 @@ test("rejects a booking whose interval overlaps an existing booking", async () =
   assert.equal(transactionCalls.at(-1).sql, "ROLLBACK");
 });
 
+test("a serving barber does not block a different barber's free booking", async () => {
+  const servingBarberId = barberId;
+  const selectedBarberId = "22c75f7a-f437-4ec0-9c15-84909cf8e2d9";
+  configureCreateTransaction({
+    barber: {
+      id: selectedBarberId,
+      user_id: barberUserId,
+      is_available: true,
+      user_is_active: true,
+    },
+    conflicts: (params) =>
+      params[0] === servingBarberId ? [{ id: "serving-booking" }] : [],
+  });
+  const requestBody = createRequestBody({ barber_id: selectedBarberId });
+
+  const response = await createBookingRequest(requestBody);
+  const overlapCheck = transactionCalls.find(
+    (call) =>
+      call.sql.includes("FROM bookings") && call.sql.includes("status IN")
+  );
+
+  assert.equal(response.status, 201);
+  assert.match(overlapCheck.sql, /WHERE barber_id = \$1/);
+  assert.equal(overlapCheck.params[0], selectedBarberId);
+  assert.equal(
+    transactionCalls.some((call) => call.sql.includes("FROM queues")),
+    false
+  );
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
+});
+
+test("a non-overlapping future slot remains bookable for a serving barber", async () => {
+  const servingStartedAt = Date.now() - 10 * 60 * 1000;
+  const servingEndsAt = Date.now() + 20 * 60 * 1000;
+  configureCreateTransaction({
+    conflicts: (params) => {
+      const requestedStart = new Date(params[1]).getTime();
+      const requestedEnd = new Date(params[2]).getTime();
+      return params[0] === barberId &&
+        requestedStart < servingEndsAt &&
+        requestedEnd > servingStartedAt
+        ? [{ id: "currently-serving-booking" }]
+        : [];
+    },
+  });
+  const requestBody = createRequestBody({
+    start_at: futureStartAtAtBusinessTime(14),
+  });
+
+  const response = await createBookingRequest(requestBody);
+  const overlapCheck = transactionCalls.find(
+    (call) =>
+      call.sql.includes("FROM bookings") && call.sql.includes("status IN")
+  );
+  const expectedEnd = new Date(
+    new Date(requestBody.start_at).getTime() + 30 * 60 * 1000
+  );
+
+  assert.equal(response.status, 201);
+  assert.equal(overlapCheck.params[0], barberId);
+  assert.equal(
+    new Date(overlapCheck.params[2]).toISOString(),
+    expectedEnd.toISOString()
+  );
+  assert.equal(
+    transactionCalls.some((call) => call.sql.includes("FROM queues")),
+    false
+  );
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
+});
+
 test("booking list is scoped to the current customer, assigned barber, or admin", async () => {
   queryHandler = async () => ({
     rows: [{ id: bookingId, status: "pending" }],
@@ -801,7 +917,7 @@ test("barber status changes require ownership and a valid state transition", asy
     if (sql.includes("FROM barbers") && sql.includes("FOR UPDATE")) {
       return { rows: [{ id: barberId, user_id: assignedUserId }] };
     }
-    if (sql.includes("SELECT id, status, start_at")) {
+    if (sql.includes("SELECT id, status, voucher_id")) {
       return { rows: [{
         id: bookingId,
         status: currentStatus,
@@ -884,6 +1000,9 @@ test("barber status changes require ownership and a valid state transition", asy
     body: JSON.stringify({ status: "confirmed" }),
   });
   assert.equal(confirmed.status, 200);
+  const confirmedBody = await confirmed.json();
+  assert.equal(confirmedBody.data.status, "confirmed");
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
   const confirmationNotifications = transactionCalls.filter((call) =>
     call.sql.includes("INSERT INTO notifications")
   );
@@ -947,7 +1066,7 @@ test("booking in_progress rejects a second queue serving for the same barber", a
     if (sql.includes("FROM barbers") && sql.includes("FOR UPDATE")) {
       return { rows: [{ id: barberId, user_id: barberUserId }] };
     }
-    if (sql.includes("SELECT id, status, start_at")) {
+    if (sql.includes("SELECT id, status, voucher_id")) {
       const targetId = params[0];
       return { rows: [{
         id: targetId,
@@ -1030,7 +1149,7 @@ test("admin cancellation emits one notification batch and rejects a repeated tra
     if (sql.includes("FROM barbers") && sql.includes("FOR UPDATE")) {
       return { rows: [{ id: barberId, user_id: barberUserId }] };
     }
-    if (sql.includes("SELECT id, status, start_at")) {
+    if (sql.includes("SELECT id, status, voucher_id")) {
       return {
         rows: [{
           id: bookingId,
@@ -1144,7 +1263,7 @@ test("completed booking awards points to its customer in the booking transaction
     if (sql.includes("FROM barbers") && sql.includes("FOR UPDATE")) {
       return { rows: [{ id: barberId, user_id: barberUserId }] };
     }
-    if (sql.includes("SELECT id, status, start_at")) {
+    if (sql.includes("SELECT id, status, voucher_id")) {
       return {
         rows: [{
           id: bookingId,
@@ -1195,7 +1314,7 @@ test("admin can mark a booking no-show only after its start time", async () => {
     if (sql.includes("FROM barbers") && sql.includes("FOR UPDATE")) {
       return { rows: [{ id: barberId, user_id: barberUserId }] };
     }
-    if (sql.includes("SELECT id, status, start_at")) {
+    if (sql.includes("SELECT id, status, voucher_id")) {
       return {
         rows: [
           {
@@ -1240,6 +1359,130 @@ test("admin can mark a booking no-show only after its start time", async () => {
     ),
     false
   );
+});
+
+test("admin can start and complete a walk-in booking without a customer account", async () => {
+  let bookingStatus = "confirmed";
+  let queueStatus = "waiting";
+  let startedAt = null;
+  let pendingPayments = 0;
+  let notificationInserts = 0;
+
+  useMockTransaction(async (sql, params) => {
+    if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
+    if (sql.includes("SELECT barber_id FROM bookings")) {
+      return { rows: [{ barber_id: barberId }] };
+    }
+    if (sql.includes("FROM barbers") && sql.includes("FOR UPDATE")) {
+      return { rows: [{ id: barberId, user_id: barberUserId }] };
+    }
+    if (sql.includes("SELECT id, status, voucher_id, customer_id")) {
+      return {
+        rows: [{
+          id: bookingId,
+          status: bookingStatus,
+          voucher_id: null,
+          customer_id: null,
+          booking_code: "WI-TEST",
+          barber_id: barberId,
+          source: "walk_in",
+        }],
+      };
+    }
+    if (
+      sql.includes("SELECT id, barber_id, queue_date, status, checked_in_at")
+    ) {
+      return {
+        rows: [{
+          id: "walk-in-queue-id",
+          barber_id: barberId,
+          queue_date: "2026-12-04",
+          status: queueStatus,
+          checked_in_at: "2026-12-04T15:00:00.000Z",
+        }],
+      };
+    }
+    if (sql.includes("SELECT id, status") && sql.includes("FROM queues")) {
+      return { rows: [{ id: "walk-in-queue-id", status: queueStatus }] };
+    }
+    if (sql.startsWith("SELECT") && sql.includes("AND status = 'serving'")) {
+      return { rows: [] };
+    }
+    if (sql.includes("UPDATE bookings") && sql.includes("SET status = $2")) {
+      bookingStatus = params[1];
+      return { rows: [{ id: bookingId, status: bookingStatus }] };
+    }
+    if (sql.includes("UPDATE queues") && sql.includes("SET status = 'serving'")) {
+      queueStatus = "serving";
+      startedAt = new Date().toISOString();
+      return { rows: [{ id: "walk-in-queue-id", queue_number: 1 }] };
+    }
+    if (sql.includes("UPDATE queues") && sql.includes("SET status = 'completed'")) {
+      queueStatus = "completed";
+      return { rows: [{ id: "walk-in-queue-id", queue_number: 1 }] };
+    }
+    if (sql.includes("INSERT INTO payments")) {
+      pendingPayments += 1;
+      return {
+        rows: [{
+          id: "walk-in-payment-id",
+          booking_id: bookingId,
+          amount: "35000.00",
+          payment_method: "cash",
+          payment_status: "pending",
+        }],
+      };
+    }
+    if (sql.includes("SELECT queue_date, barber_id")) {
+      return { rows: [{ queue_date: "2026-12-04", barber_id: barberId }] };
+    }
+    if (sql.includes("SET estimated_start_at = NULL")) return { rows: [] };
+    if (sql.includes("FROM queues q") && sql.includes("duration_minutes")) {
+      return queueStatus === "serving"
+        ? {
+            rows: [{
+              id: "walk-in-queue-id",
+              status: queueStatus,
+              queue_number: 1,
+              started_at: startedAt,
+              created_at: "2026-12-04T14:59:00.000Z",
+              booking_start_at: startedAt,
+              source: "walk_in",
+              duration_minutes: 30,
+            }],
+          }
+        : { rows: [] };
+    }
+    if (sql.includes("SET estimated_start_at = $2::timestamptz")) {
+      return { rows: [] };
+    }
+    if (sql.includes("INSERT INTO notifications")) {
+      notificationInserts += 1;
+      return { rows: [] };
+    }
+    return { rows: [] };
+  });
+
+  const path = `${baseUrl}/api/bookings/${bookingId}/status`;
+  const start = await fetch(path, {
+    method: "PATCH",
+    headers: adminHeaders(),
+    body: JSON.stringify({ status: "in_progress" }),
+  });
+  assert.equal(start.status, 200);
+  assert.equal(bookingStatus, "in_progress");
+  assert.equal(queueStatus, "serving");
+
+  const complete = await fetch(path, {
+    method: "PATCH",
+    headers: adminHeaders(),
+    body: JSON.stringify({ status: "completed" }),
+  });
+  assert.equal(complete.status, 200);
+  assert.equal(bookingStatus, "awaiting_payment");
+  assert.equal(queueStatus, "completed");
+  assert.equal(pendingPayments, 1);
+  assert.equal(notificationInserts, 0);
 });
 
 test("concurrent requests for the same barber and time cannot double-book", async () => {
@@ -1287,6 +1530,9 @@ test("concurrent requests for the same barber and time cannot double-book", asyn
               },
             ],
           };
+        }
+        if (sql.includes("FROM barber_services")) {
+          return { rows: [{ service_id: serviceId }] };
         }
         if (sql.includes("FROM services")) {
           return {

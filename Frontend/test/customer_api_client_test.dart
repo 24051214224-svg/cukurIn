@@ -30,6 +30,96 @@ void main() {
     client.close();
   });
 
+  test('loads customer-safe current barber statuses', () async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return _success([
+        {
+          'id': 'barber-id',
+          'full_name': 'Budi Barber',
+          'profile_photo_url': null,
+          'status': 'serving',
+          'today_schedule': [
+            {'start_time': '12:00:00', 'end_time': '22:00:00'},
+          ],
+          'estimated_service_end_at': '2026-12-04T11:00:00.000Z',
+          'estimate_is_approximate': true,
+          'as_of': '2026-12-04T10:30:00.000Z',
+        },
+      ]);
+    });
+
+    final statuses = await _client(client).getBarberStatuses();
+
+    expect(requests.single.method, 'GET');
+    expect(requests.single.url.path, '/api/barbers/status');
+    expect(
+      requests.single.headers['authorization'],
+      'Bearer test-access-token',
+    );
+    expect(statuses.single.status.apiValue, 'serving');
+    expect(statuses.single.todaySchedule.single.startTime, '12:00:00');
+    expect(
+      statuses.single.estimatedServiceEndAt,
+      DateTime.parse('2026-12-04T11:00:00.000Z'),
+    );
+    expect(statuses.single.estimateIsApproximate, isTrue);
+    client.close();
+  });
+
+  test(
+    'filters by selected services and manages barber service relations',
+    () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.url.path == '/api/barbers') {
+          return _success([]);
+        }
+        if (request.method == 'GET') {
+          return _success([
+            {
+              'id': 'service-id',
+              'service_name': 'Potong rambut',
+              'description': 'Potong dan rapikan',
+              'price': '35000.00',
+              'duration_minutes': 30,
+              'is_active': true,
+            },
+          ]);
+        }
+        return _success({'barber_id': 'barber-id', 'service_id': 'service-id'});
+      });
+
+      final api = _client(client);
+      await api.getAvailableBarbers(
+        date: DateTime(2026, 12, 3),
+        serviceIds: const ['service-id', 'beard-service-id'],
+      );
+      final services = await api.getBarberServices('barber-id');
+      await api.assignServiceToBarber('barber-id', 'service-id');
+      await api.removeServiceFromBarber('barber-id', 'service-id');
+
+      expect(requests[0].url.queryParameters, {
+        'is_available': 'true',
+        'date': '2026-12-03',
+        'service_ids': 'service-id,beard-service-id',
+      });
+      expect(services.single.name, 'Potong rambut');
+      expect(services.single.isActive, isTrue);
+      expect(requests[1].url.path, '/api/barbers/barber-id/services');
+      expect(requests[1].headers['authorization'], 'Bearer test-access-token');
+      expect(jsonDecode(requests[2].body), {'service_id': 'service-id'});
+      expect(requests[3].method, 'DELETE');
+      expect(
+        requests[3].url.path,
+        '/api/barbers/barber-id/services/service-id',
+      );
+      client.close();
+    },
+  );
+
   test('loads a barber weekly schedule from the existing endpoint', () async {
     final requests = <http.Request>[];
     final client = MockClient((request) async {
@@ -125,6 +215,48 @@ void main() {
       expect(booking.bookingCode, 'CK-TEST');
       expect(booking.status, 'pending');
       expect(booking.items.single.durationMinutes, 30);
+      client.close();
+    },
+  );
+
+  test(
+    'admin can load bookings and update booking status through API',
+    () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.method == 'GET') {
+          return _success([
+            {
+              'id': 'booking-id',
+              'booking_code': 'CK-ADMIN-01',
+              'customer_id': 'customer-id',
+              'customer_name': 'Ayu Pratama',
+              'barber_id': 'barber-id',
+              'barber_name': 'Budi Barber',
+              'start_at': '2026-12-04T03:00:00.000Z',
+              'end_at': '2026-12-04T03:30:00.000Z',
+              'status': 'pending',
+              'total_price': '35000.00',
+              'created_at': '2026-12-03T10:00:00.000Z',
+              'item_count': 1,
+            },
+          ]);
+        }
+        return _success({'id': 'booking-id', 'status': 'confirmed'});
+      });
+
+      final api = _client(client);
+      final bookings = await api.getBookings();
+      await api.updateBookingStatus('booking-id', 'confirmed');
+
+      expect(bookings.single.customerName, 'Ayu Pratama');
+      expect(requests[0].method, 'GET');
+      expect(requests[0].url.path, '/api/bookings');
+      expect(requests[1].method, 'PATCH');
+      expect(requests[1].url.path, '/api/bookings/booking-id/status');
+      expect(requests[1].headers['authorization'], 'Bearer test-access-token');
+      expect(jsonDecode(requests[1].body), {'status': 'confirmed'});
       client.close();
     },
   );

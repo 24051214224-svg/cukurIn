@@ -40,11 +40,30 @@ const recommendation = (overrides = {}) => ({
   ...overrides,
 });
 
+const hairstyleRequest = (overrides = {}) => ({
+  hairstyle_name: "Quiff",
+  description: "Rambut bagian depan dibuat lebih bervolume.",
+  image_url: "https://images.example.test/quiff.jpg",
+  face_shape: "oval",
+  hair_type: "wavy",
+  ...overrides,
+});
+
 const requestAs = (path, role) =>
   fetch(`${baseUrl}${path}`, {
     headers: role
       ? { Authorization: `Bearer ${createToken(role)}` }
       : undefined,
+  });
+
+const writeAs = (path, role, method, body) =>
+  fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${createToken(role)}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
   });
 
 before(async () => {
@@ -79,6 +98,102 @@ after(async () => {
   } else {
     process.env.JWT_SECRET = previousJwtSecret;
   }
+});
+
+test("customer sees active catalog entries while admin sees inactive entries too", async () => {
+  const active = recommendation({ is_active: true });
+  queryHandler = async () => ({ rows: [active] });
+
+  const customerResponse = await requestAs("/api/hairstyles", "customer");
+  const customerBody = await customerResponse.json();
+  assert.equal(customerResponse.status, 200);
+  assert.deepEqual(customerBody.data, [active]);
+  assert.match(queryCalls[0][0], /WHERE is_active = TRUE/);
+
+  queryCalls = [];
+  const inactive = recommendation({
+    id: "9271c3fb-e0f3-4f82-b830-488594b4eaf3",
+    hairstyle_name: "Inactive cut",
+    is_active: false,
+  });
+  queryHandler = async () => ({ rows: [active, inactive] });
+
+  const adminResponse = await requestAs("/api/hairstyles", "admin");
+  const adminBody = await adminResponse.json();
+  assert.equal(adminResponse.status, 200);
+  assert.deepEqual(adminBody.data, [active, inactive]);
+  assert.doesNotMatch(queryCalls[0][0], /WHERE is_active = TRUE/);
+
+  const barberResponse = await requestAs("/api/hairstyles", "barber");
+  assert.equal(barberResponse.status, 403);
+  assert.equal(queryCalls.length, 1);
+});
+
+test("admin can create, update and remove hairstyles with validated photo URLs", async () => {
+  const row = {
+    ...recommendation(),
+    is_active: true,
+    created_at: "2026-12-01T10:00:00.000Z",
+    updated_at: "2026-12-01T10:00:00.000Z",
+  };
+  queryHandler = async (sql, params) => {
+    if (sql.includes("INSERT INTO hairstyles")) {
+      return { rows: [{ ...row, hairstyle_name: params[0] }] };
+    }
+    if (sql.includes("UPDATE hairstyles") && sql.includes("COALESCE")) {
+      return { rows: [{ ...row, hairstyle_name: params[0] }] };
+    }
+    if (sql.includes("UPDATE hairstyles") && sql.includes("is_active = FALSE")) {
+      return { rows: [{ id: row.id }] };
+    }
+    return { rows: [] };
+  };
+
+  const created = await writeAs(
+    "/api/hairstyles",
+    "admin",
+    "POST",
+    hairstyleRequest()
+  );
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).data.hairstyle_name, "Quiff");
+  assert.match(queryCalls[0][0], /INSERT INTO hairstyles/);
+
+  const updated = await writeAs(
+    `/api/hairstyles/${row.id}`,
+    "admin",
+    "PUT",
+    hairstyleRequest({ hairstyle_name: "Textured Quiff", is_active: true })
+  );
+  assert.equal(updated.status, 200);
+  assert.match(queryCalls[1][0], /image_url = \$3/);
+  assert.equal(queryCalls[1][1][2], "https://images.example.test/quiff.jpg");
+
+  const removed = await writeAs(
+    `/api/hairstyles/${row.id}`,
+    "admin",
+    "DELETE"
+  );
+  assert.equal(removed.status, 200);
+  assert.match(queryCalls[2][0], /is_active = FALSE/);
+
+  const customerWrite = await writeAs(
+    "/api/hairstyles",
+    "customer",
+    "POST",
+    hairstyleRequest()
+  );
+  assert.equal(customerWrite.status, 403);
+  assert.equal(queryCalls.length, 3);
+
+  const invalidPhoto = await writeAs(
+    "/api/hairstyles",
+    "admin",
+    "POST",
+    hairstyleRequest({ image_url: "javascript:alert(1)" })
+  );
+  assert.equal(invalidPhoto.status, 400);
+  assert.equal(queryCalls.length, 3);
 });
 
 test("customer can access recommendations while unauthenticated and non-customer users cannot", async () => {
@@ -214,6 +329,10 @@ test("returns specific matches before fallback matches and supports no results",
 });
 
 test("Swagger declares customer-only hairstyle recommendation query and response", () => {
+  assert.ok(swaggerSpec.paths["/api/hairstyles"].get);
+  assert.ok(swaggerSpec.paths["/api/hairstyles"].post);
+  assert.ok(swaggerSpec.paths["/api/hairstyles/{id}"].put);
+  assert.ok(swaggerSpec.paths["/api/hairstyles/{id}"].delete);
   const endpoint =
     swaggerSpec.paths["/api/hairstyles/recommendations"].get;
 

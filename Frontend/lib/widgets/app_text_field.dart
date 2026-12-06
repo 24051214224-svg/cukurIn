@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/constants/app_colors.dart';
+
 class AppTextField extends StatelessWidget {
   const AppTextField({
     super.key,
@@ -42,6 +44,8 @@ class AppTextField extends StatelessWidget {
       onFieldSubmitted: onSubmitted,
       enabled: enabled,
       decoration: InputDecoration(
+        filled: true,
+        fillColor: enabled ? AppColors.surface : AppColors.disabledSurface,
         labelText: label,
         hintText: hint,
         prefixIcon: prefixIcon,

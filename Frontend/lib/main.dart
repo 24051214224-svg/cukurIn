@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'core/config/api_config.dart';
+import 'core/routing/app_route_observer.dart';
 import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'services/auth_api_client.dart';
@@ -40,6 +41,7 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'CukurIn',
       theme: AppTheme.light,
+      navigatorObservers: [appRouteObserver],
       onGenerateInitialRoutes: (initialRouteName) =>
           AppRouter.onGenerateInitialRoutes(
             initialRouteName,

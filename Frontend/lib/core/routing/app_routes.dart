@@ -4,4 +4,5 @@ abstract final class AppRoutes {
   static const register = '/register';
   static const session = '/session';
   static const booking = '/booking';
+  static const hairstyles = '/hairstyles';
 }

@@ -48,6 +48,8 @@ String customerStatusLabel(String status) {
       return 'Dikonfirmasi';
     case 'in_progress':
       return 'Sedang berlangsung';
+    case 'awaiting_payment':
+      return 'Menunggu pembayaran';
     case 'completed':
       return 'Selesai';
     case 'cancelled':

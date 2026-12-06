@@ -88,6 +88,71 @@ const swaggerSpec = swaggerJsdoc({
             duration_minutes: { type: "integer", minimum: 1 },
           },
         },
+        HairstyleWriteRequest: {
+          type: "object",
+          required: ["hairstyle_name", "face_shape", "hair_type"],
+          additionalProperties: false,
+          properties: {
+            hairstyle_name: { type: "string", minLength: 1, maxLength: 100 },
+            description: { type: "string", nullable: true },
+            image_url: {
+              type: "string",
+              format: "uri",
+              nullable: true,
+              description:
+                "URL foto HTTP/HTTPS; upload file tidak disediakan oleh API.",
+            },
+            face_shape: {
+              type: "string",
+              enum: [
+                "oval",
+                "round",
+                "square",
+                "heart",
+                "oblong",
+                "diamond",
+                "all",
+              ],
+            },
+            hair_type: {
+              type: "string",
+              enum: ["straight", "wavy", "curly", "coily", "all"],
+            },
+          },
+        },
+        HairstyleUpdateRequest: {
+          type: "object",
+          required: ["hairstyle_name", "face_shape", "hair_type"],
+          additionalProperties: false,
+          properties: {
+            hairstyle_name: { type: "string", minLength: 1, maxLength: 100 },
+            description: { type: "string", nullable: true },
+            image_url: {
+              type: "string",
+              format: "uri",
+              nullable: true,
+              description:
+                "URL foto HTTP/HTTPS; upload file tidak disediakan oleh API.",
+            },
+            face_shape: {
+              type: "string",
+              enum: [
+                "oval",
+                "round",
+                "square",
+                "heart",
+                "oblong",
+                "diamond",
+                "all",
+              ],
+            },
+            hair_type: {
+              type: "string",
+              enum: ["straight", "wavy", "curly", "coily", "all"],
+            },
+            is_active: { type: "boolean" },
+          },
+        },
         HairstyleRecommendation: {
           type: "object",
           required: [
@@ -413,7 +478,6 @@ const swaggerSpec = swaggerJsdoc({
                 "in_progress",
                 "completed",
                 "cancelled",
-                "no_show",
               ],
             },
             CreateReviewRequest: {
@@ -490,6 +554,21 @@ const swaggerSpec = swaggerJsdoc({
               description: "Token QR milik antrean customer.",
             },
           },
+          WalkInQueueRequest: {
+            type: "object",
+            required: ["customer_name", "service_id"],
+            additionalProperties: false,
+            properties: {
+              customer_name: { type: "string", minLength: 1, maxLength: 100 },
+              phone_number: { type: "string", maxLength: 20 },
+              service_id: { type: "string", format: "uuid" },
+              barber_id: {
+                type: "string",
+                format: "uuid",
+                description: "Kosongkan untuk memilih barber otomatis.",
+              },
+            },
+          },
         },
         QueueResponse: {
           type: "object",
@@ -497,7 +576,8 @@ const swaggerSpec = swaggerJsdoc({
             id: { type: "string", format: "uuid" },
             booking_id: { type: "string", format: "uuid" },
             barber_id: { type: "string", format: "uuid" },
-            customer_id: { type: "string", format: "uuid" },
+            customer_id: { type: "string", format: "uuid", nullable: true },
+            source: { type: "string", enum: ["online", "walk_in"] },
             queue_date: { type: "string", format: "date" },
             queue_number: { type: "integer", minimum: 1 },
             status: { $ref: "#/components/schemas/QueueStatus" },
@@ -507,7 +587,18 @@ const swaggerSpec = swaggerJsdoc({
             started_at: { type: "string", format: "date-time", nullable: true },
             completed_at: { type: "string", format: "date-time", nullable: true },
             cancelled_at: { type: "string", format: "date-time", nullable: true },
-            booking_status: { type: "string" },
+            booking_status: {
+              type: "string",
+              enum: [
+                "pending",
+                "confirmed",
+                "in_progress",
+                "awaiting_payment",
+                "completed",
+                "cancelled",
+                "no_show",
+              ],
+            },
             customer_name: { type: "string" },
             barber_name: { type: "string" },
           },
@@ -589,6 +680,71 @@ const swaggerSpec = swaggerJsdoc({
             400: response("Input tidak valid."),
             401: response("JWT tidak valid atau tidak tersedia."),
             403: response("Hanya admin yang dapat mengelola layanan."),
+          },
+        },
+      },
+      "/api/hairstyles": {
+        get: {
+          tags: ["Hairstyles"],
+          summary: "Daftar gaya rambut untuk Customer atau Admin",
+          description:
+            "Customer hanya menerima gaya aktif; Admin menerima semua gaya termasuk yang nonaktif.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Daftar gaya rambut."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Role tidak dapat mengakses katalog gaya rambut."),
+          },
+        },
+        post: {
+          tags: ["Hairstyles"],
+          summary: "Tambah gaya rambut (Admin)",
+          security: [{ bearerAuth: [] }],
+          requestBody: jsonRequestBody({
+            $ref: "#/components/schemas/HairstyleWriteRequest",
+          }),
+          responses: {
+            201: response("Gaya rambut berhasil ditambahkan."),
+            400: response("Data gaya rambut tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya Admin yang dapat mengelola katalog."),
+          },
+        },
+      },
+      "/api/hairstyles/{id}": {
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        put: {
+          tags: ["Hairstyles"],
+          summary: "Ubah gaya rambut (Admin)",
+          security: [{ bearerAuth: [] }],
+          requestBody: jsonRequestBody({
+            $ref: "#/components/schemas/HairstyleUpdateRequest",
+          }),
+          responses: {
+            200: response("Gaya rambut berhasil diperbarui."),
+            400: response("ID atau data gaya rambut tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya Admin yang dapat mengelola katalog."),
+            404: response("Gaya rambut tidak ditemukan."),
+          },
+        },
+        delete: {
+          tags: ["Hairstyles"],
+          summary: "Hapus gaya rambut dari katalog (soft delete, Admin)",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Gaya rambut dinonaktifkan dari katalog."),
+            400: response("ID gaya rambut tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya Admin yang dapat mengelola katalog."),
+            404: response("Gaya rambut tidak ditemukan atau sudah nonaktif."),
           },
         },
       },
@@ -700,6 +856,14 @@ const swaggerSpec = swaggerJsdoc({
                 "Tanggal bisnis Asia/Jakarta (YYYY-MM-DD); barber yang cuti pada tanggal tersebut tidak ditampilkan.",
               schema: { type: "string", format: "date" },
             },
+            {
+              name: "service_ids",
+              in: "query",
+              required: false,
+              description:
+                "Comma-separated UUIDs; only barbers assigned to every requested active service are returned.",
+              schema: { type: "string" },
+            },
           ],
           responses: { 200: response("Daftar barber.") },
         },
@@ -719,6 +883,21 @@ const swaggerSpec = swaggerJsdoc({
           },
         },
       },
+      "/api/barbers/status": {
+        get: {
+          tags: ["Barbers"],
+          summary: "Status terkini barber untuk dashboard customer",
+          description:
+            "Mengembalikan status dan jadwal barber hari ini tanpa data pelanggan. Estimasi selesai bersifat perkiraan dan dapat berubah.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Status barber dan estimasi layanan yang aman untuk customer."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Endpoint hanya tersedia untuk customer."),
+            500: response("Status barber tidak dapat diambil."),
+          },
+        },
+      },
       "/api/barbers/admin": {
         get: {
           tags: ["Barbers"],
@@ -728,6 +907,74 @@ const swaggerSpec = swaggerJsdoc({
             200: response("Daftar barber untuk pengelolaan admin."),
             401: response("JWT tidak valid atau tidak tersedia."),
             403: response("Hanya admin yang dapat melihat daftar ini."),
+          },
+        },
+      },
+      "/api/barbers/{barberId}/services": {
+        parameters: [
+          {
+            name: "barberId",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        get: {
+          tags: ["Barbers"],
+          summary: "Daftar layanan aktif yang dapat dikerjakan barber",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Admin melihat semua relasi; customer hanya layanan aktif."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Akses hanya untuk admin atau customer."),
+            404: response("Barber tidak ditemukan."),
+          },
+        },
+        post: {
+          tags: ["Barbers"],
+          summary: "Tambahkan layanan ke barber (admin)",
+          security: [{ bearerAuth: [] }],
+          requestBody: jsonRequestBody({
+            type: "object",
+            required: ["service_id"],
+            properties: {
+              service_id: { type: "string", format: "uuid" },
+            },
+          }),
+          responses: {
+            200: response("Layanan ditambahkan ke barber."),
+            400: response("ID barber atau layanan tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat mengelola layanan barber."),
+            404: response("Barber atau layanan aktif tidak ditemukan."),
+          },
+        },
+      },
+      "/api/barbers/{barberId}/services/{serviceId}": {
+        parameters: [
+          {
+            name: "barberId",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+          {
+            name: "serviceId",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        delete: {
+          tags: ["Barbers"],
+          summary: "Hapus relasi layanan dari barber (admin)",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Layanan dihapus dari barber."),
+            400: response("ID barber atau layanan tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat mengelola layanan barber."),
+            404: response("Relasi barber-layanan tidak ditemukan."),
           },
         },
       },
@@ -1117,6 +1364,7 @@ const swaggerSpec = swaggerJsdoc({
                   "pending",
                   "confirmed",
                   "in_progress",
+                  "awaiting_payment",
                   "completed",
                   "cancelled",
                   "no_show",
@@ -1208,7 +1456,7 @@ const swaggerSpec = swaggerJsdoc({
           tags: ["Bookings"],
           summary: "Ubah status reservasi (barber yang ditugaskan atau admin)",
           description:
-            "Transisi dibatasi: pending ke confirmed/cancelled; confirmed ke in_progress/cancelled/no_show oleh admin (in_progress oleh barber); in_progress ke completed. Pembatalan mengembalikan kuota voucher satu kali, sedangkan no_show tidak. Status no_show hanya dapat diberikan admin setelah waktu mulai.",
+            "Transisi dibatasi: pending ke confirmed/cancelled; confirmed ke in_progress/cancelled; in_progress ke completed oleh admin. Menyelesaikan layanan mengubah booking ke awaiting_payment dan membuat pembayaran tunai pending; booking baru completed setelah pembayaran tunai dikonfirmasi. Booking confirmed tanpa check-in otomatis menjadi no_show setelah toleransi 10 menit.",
           security: [{ bearerAuth: [] }],
           requestBody: jsonRequestBody({
             $ref: "#/components/schemas/BookingStatusRequest",
@@ -1220,6 +1468,54 @@ const swaggerSpec = swaggerJsdoc({
             403: response("Role tidak dapat mengubah status reservasi."),
             404: response("Reservasi tidak ditemukan atau bukan milik barber."),
             409: response("Transisi status tidak diizinkan."),
+          },
+        },
+      },
+      "/api/bookings/{id}/check-in": {
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        patch: {
+          tags: ["Bookings"],
+          summary: "Check-in manual oleh admin",
+          description:
+            "Mencatat check-in reservasi confirmed hingga 10 menit setelah waktu mulai (check-in lebih awal diperbolehkan). Check-in QR customer tetap tersedia.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Check-in manual berhasil."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat melakukan check-in manual."),
+            404: response("Antrean reservasi tidak ditemukan."),
+            409: response("Reservasi tidak aktif atau batas check-in telah lewat."),
+          },
+        },
+      },
+      "/api/bookings/{id}/payments/cash/confirm": {
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        patch: {
+          tags: ["Payments"],
+          summary: "Konfirmasi pembayaran tunai oleh admin",
+          description:
+            "Hanya pembayaran cash pending yang dapat dikonfirmasi. Nominal diambil dari total booking, lalu status booking menjadi completed secara atomik. Tidak tersedia konfirmasi digital tanpa verifikasi payment gateway.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: response("Pembayaran tunai dan booking berhasil diselesaikan."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat mengonfirmasi pembayaran tunai."),
+            404: response("Reservasi tidak ditemukan."),
+            409: response("Pembayaran tidak pending atau sudah diproses."),
           },
         },
       },
@@ -1465,6 +1761,26 @@ const swaggerSpec = swaggerJsdoc({
           },
         },
       },
+      "/api/queues/walk-in": {
+        post: {
+          tags: ["Queues"],
+          summary: "Mendaftarkan pelanggan walk-in ke antrean",
+          description:
+            "Hanya admin. Membuat booking dan antrean pada sistem yang sama; harga dan durasi diambil dari layanan aktif. Estimasi tidak menjamin waktu layanan.",
+          security: [{ bearerAuth: [] }],
+          requestBody: jsonRequestBody({
+            $ref: "#/components/schemas/WalkInQueueRequest",
+          }),
+          responses: {
+            201: response("Antrean walk-in berhasil dibuat."),
+            400: response("Data walk-in tidak valid."),
+            401: response("JWT tidak valid atau tidak tersedia."),
+            403: response("Hanya admin yang dapat menambahkan antrean walk-in."),
+            409: response("Barber atau layanan tidak tersedia."),
+            500: response("Gagal membuat antrean walk-in."),
+          },
+        },
+      },
       "/api/queues/check-in": {
         post: {
           tags: ["Queues"],
@@ -1623,13 +1939,13 @@ const swaggerSpec = swaggerJsdoc({
           tags: ["Queues"],
           summary: "Menyelesaikan layanan antrean",
           description:
-            "Menyelesaikan layanan akan menyinkronkan booking terkait menjadi completed.",
+            "Admin menyelesaikan layanan secara manual. Antrean menjadi completed dan booking berpindah ke awaiting_payment; barber dapat melayani antrean berikutnya tanpa menunggu pembayaran.",
           security: [{ bearerAuth: [] }],
           responses: {
             200: response("Status antrean berubah menjadi completed."),
             400: response("ID antrean tidak valid."),
             401: response("JWT tidak valid atau tidak tersedia."),
-            403: response("Hanya barber atau admin."),
+            403: response("Hanya admin yang dapat menyelesaikan layanan."),
             404: response("Antrean tidak ditemukan."),
             409: response("Transisi status tidak valid."),
             500: response("Gagal menyelesaikan layanan."),

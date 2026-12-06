@@ -100,7 +100,7 @@ test("lists active barbers and filters availability", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(body.data, [barber]);
   assert.equal(body.success, true);
-  assert.deepEqual(queryCalls[0][1], [false, null]);
+  assert.deepEqual(queryCalls[0][1], [false, null, null]);
   assert.match(queryCalls[0][0], /u\.role = 'barber'/);
 });
 
@@ -122,10 +122,71 @@ test("filters public barbers by business date while retaining other barbers", as
 
   assert.equal(response.status, 200);
   assert.deepEqual(body.data, [otherBarber]);
-  assert.deepEqual(queryCalls[0][1], [true, "2026-12-03"]);
+  assert.deepEqual(queryCalls[0][1], [true, "2026-12-03", null]);
   assert.match(queryCalls[0][0], /NOT EXISTS/);
   assert.match(queryCalls[0][0], /barber_time_off/);
   assert.match(queryCalls[0][0], /FROM schedules s/);
+});
+
+test("customer status endpoint returns a private-safe serving summary", async () => {
+  queryHandler = async () => ({
+    rows: [
+      {
+        id: "9271c3fb-e0f3-4f82-b830-488594b4eaf3",
+        full_name: "Rafi Barber",
+        profile_photo_url: null,
+        barber_is_available: true,
+        user_is_active: true,
+        is_on_time_off: false,
+        today_schedule: [
+          { start_time: "12:00:00", end_time: "22:00:00" },
+        ],
+        serving_count: 1,
+        serving_started_at: null,
+        serving_duration_minutes: 30,
+      },
+    ],
+  });
+
+  const response = await fetch(`${baseUrl}/api/barbers/status`, {
+    headers: { Authorization: `Bearer ${createToken("customer")}` },
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.data[0].status, "serving");
+  assert.equal(body.data[0].estimated_service_end_at, null);
+  assert.equal(body.data[0].estimate_is_approximate, false);
+  assert.deepEqual(Object.keys(body.data[0]), [
+    "id",
+    "full_name",
+    "profile_photo_url",
+    "status",
+    "today_schedule",
+    "estimated_service_end_at",
+    "estimate_is_approximate",
+    "as_of",
+  ]);
+  assert.equal(queryCalls.length, 1);
+  assert.match(queryCalls[0][0], /booking_items/);
+  assert.match(queryCalls[0][0], /q\.started_at/);
+  assert.doesNotMatch(queryCalls[0][0], /updated_at/);
+});
+
+test("customer status endpoint requires customer authentication", async () => {
+  const response = await fetch(`${baseUrl}/api/barbers/status`);
+
+  assert.equal(response.status, 401);
+  assert.equal(queryCalls.length, 0);
+});
+
+test("customer status endpoint rejects other authenticated roles", async () => {
+  const response = await fetch(`${baseUrl}/api/barbers/status`, {
+    headers: { Authorization: `Bearer ${createToken("barber")}` },
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(queryCalls.length, 0);
 });
 
 test("rejects invalid availability filters without querying the database", async () => {
@@ -148,6 +209,146 @@ test("rejects invalid business dates without querying the database", async () =>
   assert.equal(response.status, 400);
   assert.equal(body.success, false);
   assert.equal(queryCalls.length, 0);
+});
+
+test("filters public barbers by every selected active service", async () => {
+  const serviceIds = [
+    "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8",
+    "79877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8",
+  ];
+  queryHandler = async () => ({ rows: [] });
+
+  const response = await fetch(
+    `${baseUrl}/api/barbers?service_ids=${serviceIds.join(",")}`
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, []);
+  assert.deepEqual(queryCalls[0][1], [null, null, serviceIds]);
+  assert.match(queryCalls[0][0], /FROM barber_services/);
+  assert.match(queryCalls[0][0], /cardinality\(\$3::uuid\[\]\)/);
+  assert.match(queryCalls[0][0], /assigned_service\.is_active = TRUE/);
+});
+
+test("rejects malformed or duplicate service filters before querying", async () => {
+  const invalidFilters = [
+    "not-a-uuid",
+    "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8,69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8",
+  ];
+
+  for (const serviceIds of invalidFilters) {
+    const response = await fetch(
+      `${baseUrl}/api/barbers?service_ids=${serviceIds}`
+    );
+    assert.equal(response.status, 400);
+  }
+  assert.equal(queryCalls.length, 0);
+});
+
+test("admin can list the services assigned to a barber", async () => {
+  const barberId = "9271c3fb-e0f3-4f82-b830-488594b4eaf3";
+  const service = {
+    id: "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8",
+    service_name: "Haircut",
+    is_active: true,
+  };
+  queryHandler = async (sql) => {
+    if (sql.includes("FROM barber_services")) {
+      return { rows: [service] };
+    }
+    return { rows: [{ id: barberId }] };
+  };
+
+  const response = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/services`,
+    { headers: { Authorization: `Bearer ${createToken("admin")}` } }
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, [service]);
+  assert.equal(queryCalls.length, 2);
+});
+
+test("customer can read only active services assigned to a barber", async () => {
+  const barberId = "9271c3fb-e0f3-4f82-b830-488594b4eaf3";
+  const activeService = {
+    id: "69877e2c-2a7b-4f82-b830-488594b4eaf3",
+    service_name: "Haircut",
+    description: "Haircut",
+    price: "25000.00",
+    duration_minutes: 30,
+    is_active: true,
+  };
+  queryHandler = async (sql) => {
+    if (sql.includes("FROM barber_services")) {
+      return { rows: [activeService] };
+    }
+    return { rows: [{ id: barberId }] };
+  };
+
+  const response = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/services`,
+    { headers: { Authorization: `Bearer ${createToken("customer")}` } }
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, [activeService]);
+  assert.match(queryCalls[1][0], /s\.is_active = TRUE/);
+  assert.doesNotMatch(queryCalls[1][0], /barber_service\.created_at/);
+});
+
+test("admin can assign and remove a barber service transactionally", async () => {
+  const barberId = "9271c3fb-e0f3-4f82-b830-488594b4eaf3";
+  const serviceId = "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8";
+  useMockTransaction(async (sql) => {
+    if (sql.includes("FOR UPDATE OF b, u")) {
+      return { rows: [{ id: barberId, user_id: "barber-user-id" }] };
+    }
+    if (sql.includes("FROM services")) {
+      return { rows: [{ id: serviceId }] };
+    }
+    if (sql.includes("DELETE FROM barber_services")) {
+      return { rows: [{ barber_id: barberId, service_id: serviceId }] };
+    }
+    return { rows: [] };
+  });
+
+  const headers = {
+    Authorization: `Bearer ${createToken("admin")}`,
+    "Content-Type": "application/json",
+  };
+  const assigned = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/services`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ service_id: serviceId }),
+    }
+  );
+  assert.equal(assigned.status, 200);
+  assert.equal(
+    transactionCalls.some((call) =>
+      call.sql.includes("INSERT INTO barber_services")
+    ),
+    true
+  );
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
+
+  transactionCalls = [];
+  const removed = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/services/${serviceId}`,
+    { method: "DELETE", headers }
+  );
+  const removedBody = await removed.json();
+  assert.equal(removed.status, 200);
+  assert.deepEqual(removedBody.data, {
+    barber_id: barberId,
+    service_id: serviceId,
+  });
+  assert.equal(transactionCalls.at(-1).sql, "COMMIT");
 });
 test("admin barber list includes inactive accounts and is role-protected", async () => {
   queryHandler = async () => ({ rows: [{ id: "inactive-barber", is_active: false }] });
@@ -251,6 +452,29 @@ test("creates barber and hashes the password within one transaction", async () =
   assert.equal(await bcrypt.compare("temporary-test-password", userInsert.params[3]), true);
   assert.equal(transactionCalls[0].sql, "BEGIN");
   assert.equal(transactionCalls.at(-1).sql, "COMMIT");
+});
+
+test("barber service assignment routes reject non-admin access", async () => {
+  const barberId = "9271c3fb-e0f3-4f82-b830-488594b4eaf3";
+  const serviceId = "69877e2c-2a7b-4bd0-8d15-c4b74b4bb8e8";
+  const unauthenticated = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/services`
+  );
+  assert.equal(unauthenticated.status, 401);
+
+  const response = await fetch(
+    `${baseUrl}/api/barbers/${barberId}/services`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${createToken("customer")}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ service_id: serviceId }),
+    }
+  );
+  assert.equal(response.status, 403);
+  assert.equal(transactionCalls.length, 0);
 });
 
 test("maps duplicate barber identities to conflict and rolls back", async () => {
@@ -494,5 +718,11 @@ test("Swagger includes all existing and barber-management API routes", () => {
   assert.ok(swaggerSpec.paths["/api/auth/me"]);
   assert.ok(swaggerSpec.paths["/api/services/{id}"]);
   assert.ok(swaggerSpec.paths["/api/barbers/admin"]);
+  assert.ok(swaggerSpec.paths["/api/barbers/status"].get);
+  assert.ok(swaggerSpec.paths["/api/barbers/{barberId}/services"].get);
+  assert.ok(swaggerSpec.paths["/api/barbers/{barberId}/services"].post);
+  assert.ok(
+    swaggerSpec.paths["/api/barbers/{barberId}/services/{serviceId}"].delete
+  );
   assert.ok(swaggerSpec.paths["/api/barbers/{id}"].delete);
 });

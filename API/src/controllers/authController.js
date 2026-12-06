@@ -72,7 +72,7 @@ const login = async (req, res) => {
 
     const result = await pool.query(
       `SELECT id, full_name, email, phone_number, password_hash, role, is_active
-       FROM users WHERE email = $1`,
+       FROM users WHERE LOWER(email) = LOWER($1)`,
       [email]
     );
 

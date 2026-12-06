@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants/app_colors.dart';
 import '../../core/routing/app_routes.dart';
+import '../../core/theme/app_design_tokens.dart';
 import '../../core/validators/form_validators.dart';
 import '../../models/login_credentials.dart';
 import '../../services/auth_exception.dart';
@@ -85,129 +86,222 @@ class _LoginScreenState extends State<LoginScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      backgroundColor: AppColors.coolGrey,
+      backgroundColor: AppColors.warmIvory,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - 48,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.space24,
+                vertical: AppSpacing.space24,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight > 48
+                          ? constraints.maxHeight - 48
+                          : 0,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const CukurinBrandMark(size: 48),
-                        const SizedBox(width: 12),
-                        Text(
-                          'CukurIn',
-                          style: textTheme.titleLarge?.copyWith(
-                            color: AppColors.midnightNavy,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 40),
-                    Text(
-                      'Selamat Datang Kembali!',
-                      style: textTheme.headlineSmall?.copyWith(
-                        color: AppColors.midnightNavy,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.6,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Masuk untuk melanjutkan reservasi cukur Anda.',
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: AppColors.royalNavy,
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          AppTextField(
-                            label: 'Email',
-                            hint: 'nama@email.com',
-                            controller: _emailController,
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            prefixIcon: const Icon(Icons.email_outlined),
-                            validator: FormValidators.email,
-                            enabled: !_isSubmitting,
-                          ),
-                          const SizedBox(height: 16),
-                          AppTextField(
-                            label: 'Password',
-                            hint: 'Masukkan password Anda',
-                            controller: _passwordController,
-                            obscureText: !_isPasswordVisible,
-                            textInputAction: TextInputAction.done,
-                            enabled: !_isSubmitting,
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: IconButton(
-                              tooltip: _isPasswordVisible
-                                  ? 'Sembunyikan password'
-                                  : 'Tampilkan password',
-                              onPressed: _isSubmitting
-                                  ? null
-                                  : () {
-                                setState(() {
-                                  _isPasswordVisible = !_isPasswordVisible;
-                                });
-                              },
-                              icon: Icon(
-                                _isPasswordVisible
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
+                        Row(
+                          children: [
+                            const CukurinBrandMark(size: 48),
+                            const SizedBox(width: AppSpacing.space12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'CukurIn',
+                                    style: textTheme.titleLarge?.copyWith(
+                                      color: AppColors.deepNavy,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                  Text(
+                                    'BARBERSHOP BOOKING',
+                                    style: textTheme.labelSmall?.copyWith(
+                                      color: AppColors.oceanBlue,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1.1,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            validator: FormValidators.password,
-                            onSubmitted: (_) => _submit(),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.space24),
+                        Container(
+                          padding: const EdgeInsets.all(AppSpacing.space20),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [
+                                AppColors.deepNavy,
+                                AppColors.oceanBlue,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(AppRadii.card),
                           ),
-                          const SizedBox(height: 24),
-                          AppButton(
-                            label: 'Masuk',
-                            onPressed: _isSubmitting ? null : _submit,
-                            isLoading: _isSubmitting,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          'Belum punya akun?',
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: AppColors.royalNavy,
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.calendar_month_rounded,
+                                color: AppColors.cloudWhite,
+                                size: 30,
+                              ),
+                              const SizedBox(width: AppSpacing.space16),
+                              Expanded(
+                                child: Text(
+                                  'Atur jadwal cukur dengan lebih mudah.',
+                                  style: textTheme.titleMedium?.copyWith(
+                                    color: AppColors.cloudWhite,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        TextButton(
-                          onPressed: _openRegister,
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppColors.oceanBlue,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                        const SizedBox(height: AppSpacing.space16),
+                        Card(
+                          color: AppColors.cloudWhite,
+                          elevation: AppElevation.raised,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppRadii.card),
+                            side: const BorderSide(color: AppColors.border),
                           ),
-                          child: const Text(
-                            'Daftar',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                          child: Padding(
+                            padding: EdgeInsets.all(
+                              constraints.maxWidth < 380
+                                  ? AppSpacing.space16
+                                  : AppSpacing.space24,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  'Selamat Datang Kembali!',
+                                  style: textTheme.headlineSmall?.copyWith(
+                                    color: AppColors.deepNavy,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.6,
+                                  ),
+                                ),
+                                const SizedBox(height: AppSpacing.space8),
+                                Text(
+                                  'Masuk untuk melanjutkan reservasi cukur Anda.',
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: AppSpacing.space24),
+                                Form(
+                                  key: _formKey,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      AppTextField(
+                                        label: 'Email',
+                                        hint: 'nama@email.com',
+                                        controller: _emailController,
+                                        keyboardType:
+                                            TextInputType.emailAddress,
+                                        textInputAction: TextInputAction.next,
+                                        prefixIcon: const Icon(
+                                          Icons.email_outlined,
+                                        ),
+                                        validator: FormValidators.email,
+                                        enabled: !_isSubmitting,
+                                      ),
+                                      const SizedBox(
+                                        height: AppSpacing.space16,
+                                      ),
+                                      AppTextField(
+                                        label: 'Password',
+                                        hint: 'Masukkan password Anda',
+                                        controller: _passwordController,
+                                        obscureText: !_isPasswordVisible,
+                                        textInputAction: TextInputAction.done,
+                                        enabled: !_isSubmitting,
+                                        prefixIcon: const Icon(
+                                          Icons.lock_outline,
+                                        ),
+                                        suffixIcon: IconButton(
+                                          tooltip: _isPasswordVisible
+                                              ? 'Sembunyikan password'
+                                              : 'Tampilkan password',
+                                          onPressed: _isSubmitting
+                                              ? null
+                                              : () {
+                                                  setState(() {
+                                                    _isPasswordVisible =
+                                                        !_isPasswordVisible;
+                                                  });
+                                                },
+                                          icon: Icon(
+                                            _isPasswordVisible
+                                                ? Icons.visibility_off_outlined
+                                                : Icons.visibility_outlined,
+                                          ),
+                                        ),
+                                        validator: FormValidators.password,
+                                        onSubmitted: (_) => _submit(),
+                                      ),
+                                      const SizedBox(
+                                        height: AppSpacing.space24,
+                                      ),
+                                      AppButton(
+                                        label: 'Masuk',
+                                        icon: Icons.login_rounded,
+                                        onPressed: _isSubmitting ? null : _submit,
+                                        isLoading: _isSubmitting,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: AppSpacing.space12),
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      'Belum punya akun?',
+                                      style: textTheme.bodyMedium?.copyWith(
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _openRegister,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: AppColors.oceanBlue,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: AppSpacing.space8,
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'Daftar',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             );
@@ -216,5 +310,4 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
-
 }

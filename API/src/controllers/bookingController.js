@@ -13,9 +13,7 @@ const {
   refreshQueueEta,
   lockBarberForServing,
 } = require("./queueController");
-const {
-  awardCompletedBookingPoints,
-} = require("../services/loyaltyService");
+const { createPendingCashPayment } = require("../services/paymentService");
 const { loadActiveServices } = require("../services/bookingPricingService");
 const {
   reserveVoucher,
@@ -112,6 +110,26 @@ const getBusinessDateTime = (date) => {
     date: `${parts.year}-${parts.month}-${parts.day}`,
     time: `${parts.hour}:${parts.minute}:${parts.second}`,
   };
+};
+
+const assertBarberSupportsServices = async (client, barberId, serviceIds) => {
+  const result = await client.query(
+    `SELECT barber_service.service_id
+     FROM barber_services barber_service
+     JOIN services s
+       ON s.id = barber_service.service_id
+      AND s.is_active = TRUE
+     WHERE barber_service.barber_id = $1
+       AND barber_service.service_id = ANY($2::uuid[])
+     FOR SHARE OF barber_service, s`,
+    [barberId, serviceIds]
+  );
+  if (result.rows.length !== serviceIds.length) {
+    throw new RequestError(
+      409,
+      "Barber belum terdaftar untuk semua layanan yang dipilih"
+    );
+  }
 };
 
 const lockCustomer = async (client, customerId) => {
@@ -226,6 +244,7 @@ const assertNoBookingOverlap = async (
      FROM bookings
      WHERE barber_id = $1
        AND status IN ('pending', 'confirmed', 'in_progress')
+       AND source = 'online'
        AND start_at < $3::timestamptz
        AND end_at > $2::timestamptz
      LIMIT 1`,
@@ -242,12 +261,13 @@ const getBookingDetails = async (client, bookingId) => {
     `SELECT b.id,
             b.booking_code,
             b.customer_id,
-            customer.full_name AS customer_name,
+            COALESCE(b.guest_customer_name, customer.full_name) AS customer_name,
             b.barber_id,
             barber_user.full_name AS barber_name,
             b.start_at,
             b.end_at,
             b.status,
+            b.source,
             b.total_price,
             b.voucher_id,
             v.code AS voucher_code,
@@ -263,7 +283,7 @@ const getBookingDetails = async (client, bookingId) => {
             b.created_at,
             b.updated_at
      FROM bookings b
-     JOIN users customer ON customer.id = b.customer_id
+     LEFT JOIN users customer ON customer.id = b.customer_id
      JOIN barbers barber ON barber.id = b.barber_id
      JOIN users barber_user ON barber_user.id = barber.user_id
      LEFT JOIN vouchers v ON v.id = b.voucher_id
@@ -338,19 +358,29 @@ const getBookings = async (req, res) => {
       `SELECT b.id,
               b.booking_code,
               b.customer_id,
-              customer.full_name AS customer_name,
+              COALESCE(b.guest_customer_name, customer.full_name) AS customer_name,
               b.barber_id,
               barber_user.full_name AS barber_name,
               b.start_at,
               b.end_at,
               b.status,
+              b.source,
               b.total_price,
+              (SELECT q.checked_in_at
+               FROM queues q
+               WHERE q.booking_id = b.id) AS checked_in_at,
+              (SELECT q.queue_number
+               FROM queues q
+               WHERE q.booking_id = b.id) AS queue_number,
+              (SELECT q.estimated_start_at
+               FROM queues q
+               WHERE q.booking_id = b.id) AS estimated_start_at,
               b.created_at,
               (SELECT COUNT(*)::integer
                FROM booking_items bi
                WHERE bi.booking_id = b.id) AS item_count
        FROM bookings b
-       JOIN users customer ON customer.id = b.customer_id
+       LEFT JOIN users customer ON customer.id = b.customer_id
        JOIN barbers barber ON barber.id = b.barber_id
        JOIN users barber_user ON barber_user.id = barber.user_id
        ${whereClause}
@@ -400,12 +430,13 @@ const getBookingById = async (req, res) => {
       `SELECT b.id,
               b.booking_code,
               b.customer_id,
-              customer.full_name AS customer_name,
+              COALESCE(b.guest_customer_name, customer.full_name) AS customer_name,
               b.barber_id,
               barber_user.full_name AS barber_name,
               b.start_at,
               b.end_at,
               b.status,
+              b.source,
               b.total_price,
               b.voucher_id,
               v.code AS voucher_code,
@@ -421,7 +452,7 @@ const getBookingById = async (req, res) => {
               b.created_at,
               b.updated_at
        FROM bookings b
-       JOIN users customer ON customer.id = b.customer_id
+       LEFT JOIN users customer ON customer.id = b.customer_id
        JOIN barbers barber ON barber.id = b.barber_id
        JOIN users barber_user ON barber_user.id = barber.user_id
        LEFT JOIN vouchers v ON v.id = b.voucher_id
@@ -489,6 +520,11 @@ const createBooking = async (req, res) => {
       );
       const { itemSnapshots, totalDuration, totalPriceCents } =
         await loadActiveServices(client, booking.items);
+      await assertBarberSupportsServices(
+        client,
+        booking.barber_id,
+        itemSnapshots.map((item) => item.id)
+      );
       let totalPrice = (totalPriceCents / 100).toFixed(2);
       let voucherId = null;
       if (booking.voucher_code) {
@@ -717,13 +753,13 @@ const cancelBooking = async (req, res) => {
 const TRANSITIONS_BY_ROLE = {
   admin: {
     pending: ["confirmed", "cancelled"],
-    confirmed: ["in_progress", "cancelled", "no_show"],
+    confirmed: ["in_progress", "cancelled"],
     in_progress: ["completed"],
   },
   barber: {
     pending: ["confirmed", "cancelled"],
     confirmed: ["in_progress"],
-    in_progress: ["completed"],
+    in_progress: [],
   },
 };
 
@@ -754,8 +790,8 @@ const updateBookingStatus = async (req, res) => {
       }
 
       const currentResult = await client.query(
-        `SELECT id, status, start_at, voucher_id, customer_id, booking_code,
-                barber_id, start_at <= statement_timestamp() AS has_started
+        `SELECT id, status, voucher_id, customer_id, booking_code, barber_id,
+                source
          FROM bookings
          WHERE id = $1
          FOR UPDATE`,
@@ -777,20 +813,10 @@ const updateBookingStatus = async (req, res) => {
       if (current.barber_id !== barber.id) {
         throw new RequestError(409, "Barber reservasi sudah berubah");
       }
-      if (
-        validation.data.status === "no_show" &&
-        !current.has_started
-      ) {
-        throw new RequestError(
-          409,
-          "Reservasi hanya dapat ditandai no-show setelah waktu mulai"
-        );
-      }
-
       let targetQueueId = null;
       if (validation.data.status === "in_progress") {
         const targetQueue = await client.query(
-          `SELECT id, barber_id, queue_date, status
+          `SELECT id, barber_id, queue_date, status, checked_in_at
            FROM queues
            WHERE booking_id = $1
            ORDER BY id ASC
@@ -798,36 +824,69 @@ const updateBookingStatus = async (req, res) => {
            FOR UPDATE`,
           [idValidation.data]
         );
-        if (targetQueue.rows.length > 0) {
-          if (targetQueue.rows[0].barber_id !== barber.id) {
-            throw new RequestError(409, "Antrean tidak sesuai dengan barber reservasi");
-          }
-          targetQueueId = targetQueue.rows[0].id;
+        if (targetQueue.rows.length === 0) {
+          throw new RequestError(409, "Antrean reservasi tidak ditemukan");
         }
+        if (targetQueue.rows[0].barber_id !== barber.id) {
+          throw new RequestError(409, "Antrean tidak sesuai dengan barber reservasi");
+        }
+        if (targetQueue.rows[0].checked_in_at === null) {
+          throw new RequestError(
+            409,
+            "Pelanggan harus check-in sebelum layanan dimulai"
+          );
+        }
+        targetQueueId = targetQueue.rows[0].id;
         await lockBarberForServing(client, barber.id, targetQueueId);
       }
+      if (validation.data.status === "completed") {
+        const servingQueue = await client.query(
+          `SELECT id, status
+           FROM queues
+           WHERE booking_id = $1
+           ORDER BY id ASC
+           LIMIT 1
+           FOR UPDATE`,
+          [idValidation.data]
+        );
+        if (
+          servingQueue.rows.length === 0 ||
+          servingQueue.rows[0].status !== "serving"
+        ) {
+          throw new RequestError(
+            409,
+            "Antrean harus berstatus sedang dilayani sebelum layanan diselesaikan"
+          );
+        }
+      }
 
+      const targetBookingStatus =
+        validation.data.status === "completed"
+          ? "awaiting_payment"
+          : validation.data.status;
       const updateResult = await client.query(
         `UPDATE bookings
          SET status = $2, updated_at = CURRENT_TIMESTAMP
          WHERE id = $1
          RETURNING id, status, updated_at`,
-        [idValidation.data, validation.data.status]
+        [idValidation.data, targetBookingStatus]
       );
       if (updateResult.rows.length === 0) {
         throw new RequestError(409, "Status reservasi sudah berubah");
       }
 
       if (validation.data.status === "completed") {
-        await awardCompletedBookingPoints(client, idValidation.data);
+        await createPendingCashPayment(client, idValidation.data);
       }
 
       if (validation.data.status === "confirmed") {
         await createQueueForConfirmedBooking(client, idValidation.data);
-        await notifyBookingConfirmed(client, {
-          customerId: current.customer_id,
-          bookingCode: current.booking_code,
-        });
+        if (current.customer_id) {
+          await notifyBookingConfirmed(client, {
+            customerId: current.customer_id,
+            bookingCode: current.booking_code,
+          });
+        }
       }
 
       if (validation.data.status === "cancelled") {
@@ -843,11 +902,13 @@ const updateBookingStatus = async (req, res) => {
              AND status IN ('waiting', 'called', 'serving')`,
           [idValidation.data]
         );
-        await notifyBookingCancelled(client, {
-          customerId: current.customer_id,
-          barberUserId: barber.user_id,
-          bookingCode: current.booking_code,
-        });
+        if (current.customer_id) {
+          await notifyBookingCancelled(client, {
+            customerId: current.customer_id,
+            barberUserId: barber.user_id,
+            bookingCode: current.booking_code,
+          });
+        }
       }
 
       if (["in_progress", "completed", "cancelled"].includes(validation.data.status)) {
@@ -869,7 +930,7 @@ const updateBookingStatus = async (req, res) => {
              RETURNING id, queue_number`,
             [idValidation.data]
           );
-          if (queueResult.rows.length > 0) {
+          if (queueResult.rows.length > 0 && current.customer_id) {
             await notifyQueueStatus(
               client,
               {
@@ -892,7 +953,7 @@ const updateBookingStatus = async (req, res) => {
              RETURNING id, queue_number`,
             [idValidation.data]
           );
-          if (queueResult.rows.length > 0) {
+          if (queueResult.rows.length > 0 && current.customer_id) {
             await notifyQueueStatus(
               client,
               {

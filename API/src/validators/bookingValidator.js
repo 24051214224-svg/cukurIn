@@ -5,9 +5,17 @@ const bookingStatusSchema = z.enum([
   "pending",
   "confirmed",
   "in_progress",
+  "awaiting_payment",
   "completed",
   "cancelled",
   "no_show",
+]);
+const bookingTransitionStatusSchema = z.enum([
+  "pending",
+  "confirmed",
+  "in_progress",
+  "completed",
+  "cancelled",
 ]);
 
 const bookingItemSchema = z
@@ -52,13 +60,14 @@ const bookingListQuerySchema = z
 
 const updateBookingStatusSchema = z
   .object({
-    status: bookingStatusSchema,
+    status: bookingTransitionStatusSchema,
   })
   .strict();
 
 module.exports = {
   bookingIdSchema,
   bookingStatusSchema,
+  bookingTransitionStatusSchema,
   bookingItemsSchema,
   createBookingSchema,
   bookingListQuerySchema,

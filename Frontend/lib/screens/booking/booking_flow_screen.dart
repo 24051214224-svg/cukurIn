@@ -20,10 +20,12 @@ class BookingFlowScreen extends StatefulWidget {
     super.key,
     required this.authService,
     required this.customerApiClient,
+    this.initialBarberId,
   });
 
   final AuthService authService;
   final CustomerApiClient customerApiClient;
+  final String? initialBarberId;
 
   @override
   State<BookingFlowScreen> createState() => _BookingFlowScreenState();
@@ -45,16 +47,20 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   Future<BarberWeeklySchedule>? _scheduleFuture;
   final Map<String, ServiceItem> _selectedServices = {};
   Barber? _selectedBarber;
+  String? _preferredBarberId;
   DateTime? _selectedDate;
   TimeOfDay? _selectedTime;
   BookingDetails? _createdBooking;
   CreateBookingRequest? _pendingRequest;
   String? _dateTimeError;
   String? _barberAvailabilityMessage;
+  String? _serviceSelectionNotice;
   String? _submissionError;
   bool _isSubmitting = false;
   bool _isCheckingBarberAvailability = false;
   bool _dateAvailabilityVerified = false;
+  bool _isBarberPinned = false;
+  bool _isChangingBarber = false;
   bool _submissionMayHaveSucceeded = false;
   bool _needsReconciliation = false;
   bool _redirectScheduled = false;
@@ -64,7 +70,16 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   @override
   void initState() {
     super.initState();
-    _servicesFuture = widget.customerApiClient.getServices();
+    _preferredBarberId = widget.initialBarberId;
+    _isBarberPinned = widget.initialBarberId != null;
+    _servicesFuture = _loadServicesForSelectedBarber();
+  }
+
+  Future<List<ServiceItem>> _loadServicesForSelectedBarber() {
+    final barberId = _isBarberPinned ? _preferredBarberId : null;
+    return barberId == null
+        ? widget.customerApiClient.getServices()
+        : widget.customerApiClient.getBookableServicesForBarber(barberId);
   }
 
   int get _estimatedDurationMinutes => _selectedServices.values.fold(
@@ -78,14 +93,23 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   );
 
   void _toggleService(ServiceItem service) {
+    _dateAvailabilityRequestId++;
     setState(() {
+      _preferredBarberId = _selectedBarber?.id ?? _preferredBarberId;
       if (_selectedServices.containsKey(service.id)) {
         _selectedServices.remove(service.id);
       } else {
         _selectedServices[service.id] = service;
       }
+      _barbersFuture = null;
+      _selectedBarber = null;
+      _scheduleFuture = null;
       _selectedTime = null;
+      _isCheckingBarberAvailability = false;
+      _dateAvailabilityVerified = false;
       _dateTimeError = null;
+      _barberAvailabilityMessage = null;
+      _serviceSelectionNotice = null;
     });
   }
 
@@ -95,10 +119,65 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
     }
     setState(() {
       _step = 1;
-      _barbersFuture ??= widget.customerApiClient.getAvailableBarbers(
-        date: _selectedDate,
-      );
     });
+    _reloadBarbersForSelectedDate();
+  }
+
+  Future<void> _reloadBarbersForSelectedDate() async {
+    final date = _selectedDate;
+    final selectedBarberId = _selectedBarber?.id ?? _preferredBarberId;
+    final requestId = ++_dateAvailabilityRequestId;
+    final future = widget.customerApiClient.getAvailableBarbers(
+      date: date,
+      serviceIds: _selectedServices.keys.toList(growable: false),
+    );
+    setState(() {
+      _barbersFuture = future;
+      _barberAvailabilityMessage = null;
+      _isCheckingBarberAvailability = date != null;
+      _dateAvailabilityVerified = false;
+    });
+
+    try {
+      final availableBarbers = await future;
+      if (!mounted || requestId != _dateAvailabilityRequestId) return;
+      setState(() {
+        _isCheckingBarberAvailability = false;
+        _dateAvailabilityVerified = date != null;
+        if (selectedBarberId != null) {
+          Barber? matchingBarber;
+          for (final barber in availableBarbers) {
+            if (barber.id == selectedBarberId) {
+              matchingBarber = barber;
+              break;
+            }
+          }
+
+          if (matchingBarber == null) {
+            _selectedBarber = null;
+            _scheduleFuture = null;
+            _selectedTime = null;
+            _barberAvailabilityMessage = _isBarberPinned
+                ? 'Barber pilihan tidak dapat mengerjakan semua layanan atau tidak tersedia pada tanggal ini. Pilih Ganti Barber hanya jika ingin mengubah pilihan.'
+                : 'Barber tidak tersedia pada tanggal tersebut. Silakan pilih barber lain.';
+          } else if (_selectedBarber?.id != matchingBarber.id) {
+            _selectedBarber = matchingBarber;
+            _scheduleFuture = widget.customerApiClient.getBarberSchedules(
+              matchingBarber.id,
+            );
+            _selectedTime = null;
+          }
+        }
+      });
+    } catch (error) {
+      if (!mounted || requestId != _dateAvailabilityRequestId) return;
+      setState(() {
+        _isCheckingBarberAvailability = false;
+        _dateAvailabilityVerified = false;
+        _barberAvailabilityMessage =
+            'Ketersediaan barber tidak dapat diperiksa. ${_errorMessage(error)}';
+      });
+    }
   }
 
   void _continueToDateTime() {
@@ -126,16 +205,64 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   }
 
   void _selectBarber(Barber barber) {
+    final isExplicitPinnedChange = _isBarberPinned && _isChangingBarber;
     if (_selectedBarber?.id == barber.id) {
+      if (isExplicitPinnedChange) {
+        setState(() => _isChangingBarber = false);
+      }
       return;
     }
+    _dateAvailabilityRequestId++;
+    if (isExplicitPinnedChange) {
+      setState(() {
+        _selectedBarber = barber;
+        _preferredBarberId = barber.id;
+        _isChangingBarber = false;
+        _selectedServices.clear();
+        _servicesFuture = _loadServicesForSelectedBarber();
+        _barbersFuture = null;
+        _scheduleFuture = null;
+        _selectedDate = null;
+        _selectedTime = null;
+        _isCheckingBarberAvailability = false;
+        _dateAvailabilityVerified = false;
+        _dateTimeError = null;
+        _barberAvailabilityMessage = null;
+        _serviceSelectionNotice =
+            'Barber diubah. Pilih layanan yang didukung barber ini.';
+        _step = 0;
+      });
+      return;
+    }
+
     setState(() {
       _selectedBarber = barber;
+      _preferredBarberId = barber.id;
       _scheduleFuture = widget.customerApiClient.getBarberSchedules(barber.id);
       _selectedTime = null;
+      _isCheckingBarberAvailability = false;
+      _dateAvailabilityVerified = _selectedDate != null;
       _dateTimeError = null;
       _barberAvailabilityMessage = null;
     });
+  }
+
+  void _startBarberChange() {
+    if (!_isBarberPinned) return;
+    final shouldLoadBarbers = _step == 0 || _barbersFuture == null;
+    setState(() {
+      _isChangingBarber = true;
+      if (_step == 0) {
+        _step = 1;
+      }
+    });
+    if (shouldLoadBarbers) {
+      _reloadBarbersForSelectedDate();
+    }
+  }
+
+  void _cancelBarberChange() {
+    setState(() => _isChangingBarber = false);
   }
 
   void _goBack() {
@@ -143,9 +270,16 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       return;
     }
     if (_step > 0) {
+      final previousStep = _step;
       setState(() {
         _step--;
+        if (previousStep == 1 && _isChangingBarber) {
+          _isChangingBarber = false;
+        }
       });
+      if (previousStep == 2) {
+        _reloadBarbersForSelectedDate();
+      }
       return;
     }
     Navigator.of(context).maybePop();
@@ -217,7 +351,10 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
 
   String get _pageTitle => switch (_step) {
     0 => 'Pilih layanan',
-    1 => 'Pilih barber',
+    1 =>
+      _isBarberPinned
+          ? (_isChangingBarber ? 'Ganti barber' : 'Barber pilihan')
+          : 'Pilih barber',
     2 => 'Tanggal & jam',
     3 => 'Ringkasan pesanan',
     _ => 'Reservasi dibuat',
@@ -269,7 +406,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             actionLabel: 'Coba lagi',
             onAction: () {
               setState(() {
-                _servicesFuture = widget.customerApiClient.getServices();
+                _servicesFuture = _loadServicesForSelectedBarber();
               });
             },
           );
@@ -279,8 +416,14 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
         if (services.isEmpty) {
           return _stateMessage(
             icon: Icons.content_cut_rounded,
-            title: 'Belum ada layanan',
-            message: 'Layanan yang tersedia akan tampil di sini.',
+            title: _isBarberPinned
+                ? 'Barber belum memiliki layanan aktif'
+                : 'Belum ada layanan',
+            message: _isBarberPinned
+                ? 'Tidak ada layanan aktif yang dapat dikerjakan barber pilihan. Pilih Ganti Barber jika ingin menggunakan barber lain.'
+                : 'Layanan yang tersedia akan tampil di sini.',
+            actionLabel: _isBarberPinned ? 'Ganti Barber' : null,
+            onAction: _isBarberPinned ? _startBarberChange : null,
           );
         }
 
@@ -288,7 +431,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
           children: [
             Text(
-              'Pilih satu atau beberapa layanan',
+              _isBarberPinned
+                  ? 'Pilih layanan untuk barber pilihan'
+                  : 'Pilih satu atau beberapa layanan',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 color: AppColors.midnightNavy,
                 fontWeight: FontWeight.w700,
@@ -296,10 +441,16 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             ),
             const SizedBox(height: 5),
             Text(
-              'Harga dan durasi akhir akan dihitung kembali oleh server.',
+              _isBarberPinned
+                  ? 'Hanya layanan aktif yang dapat dikerjakan barber pilihan yang ditampilkan.'
+                  : 'Harga dan durasi akhir akan dihitung kembali oleh server.',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: AppColors.royalNavy),
             ),
+            if (_serviceSelectionNotice != null) ...[
+              const SizedBox(height: 8),
+              _inlineError(_serviceSelectionNotice!),
+            ],
             const SizedBox(height: 14),
             ...services.map(_buildServiceOption),
           ],
@@ -406,24 +557,34 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             title: 'Barber belum dapat dimuat',
             message: _errorMessage(snapshot.error),
             actionLabel: 'Coba lagi',
-            onAction: () {
-              setState(() {
-                _barbersFuture = widget.customerApiClient.getAvailableBarbers(
-                  date: _selectedDate,
-                );
-              });
-            },
+            onAction: _reloadBarbersForSelectedDate,
           );
         }
 
         final barbers = snapshot.data ?? const <Barber>[];
+        if (_isBarberPinned && !_isChangingBarber) {
+          return _buildPinnedBarberStep();
+        }
         if (barbers.isEmpty) {
+          if (_isBarberPinned && _isChangingBarber) {
+            return _stateMessage(
+              icon: Icons.person_search_outlined,
+              title: 'Tidak ada barber pengganti yang cocok',
+              message: 'Barber lain tidak dapat mengerjakan layanan yang dipilih. Pilihan barber tetap tidak berubah.',
+              actionLabel: 'Batal ganti barber',
+              onAction: _cancelBarberChange,
+            );
+          }
           return _stateMessage(
             icon: Icons.person_search_outlined,
             title: 'Belum ada barber tersedia',
             message: _selectedDate == null
-                ? 'Coba lagi nanti untuk melihat barber yang tersedia.'
-                : 'Tidak ada barber tersedia pada ${_formatDate(_selectedDate!)}.',
+                ? 'Pilih tanggal untuk mencari barber dengan jadwal kerja yang sesuai.'
+                : 'Tidak ada barber tersedia pada ${_formatDate(_selectedDate!)}. Coba tanggal lain.',
+            actionLabel: _selectedDate == null
+                ? 'Pilih tanggal'
+                : 'Ubah tanggal',
+            onAction: _chooseDate,
           );
         }
 
@@ -431,7 +592,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
           children: [
             Text(
-              'Pilih barber',
+              _isBarberPinned ? 'Pilih barber pengganti' : 'Pilih barber',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 color: AppColors.midnightNavy,
                 fontWeight: FontWeight.w700,
@@ -439,9 +600,21 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             ),
             const SizedBox(height: 5),
             Text(
-              '${_selectedServices.length} layanan dipilih',
+              _isBarberPinned
+                  ? 'Daftar hanya memuat barber yang dapat mengerjakan layanan dipilih.'
+                  : '${_selectedServices.length} layanan dipilih',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: AppColors.royalNavy),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _isCheckingBarberAvailability ? null : _chooseDate,
+              icon: const Icon(Icons.calendar_month_outlined, size: 18),
+              label: Text(
+                _selectedDate == null
+                    ? 'Pilih tanggal ketersediaan'
+                    : 'Tanggal: ${_formatDate(_selectedDate!)} · Ubah',
+              ),
             ),
             if (_selectedDate != null) ...[
               const SizedBox(height: 4),
@@ -455,6 +628,13 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
               const SizedBox(height: 10),
               _inlineError(_barberAvailabilityMessage!),
             ],
+            if (_isBarberPinned && _isChangingBarber) ...[
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: _cancelBarberChange,
+                child: const Text('Batal ganti barber'),
+              ),
+            ],
             const SizedBox(height: 14),
             ...barbers.map(_buildBarberOption),
             if (_selectedBarber case final barber?) ...[
@@ -464,6 +644,35 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildPinnedBarberStep() {
+    final barber = _selectedBarber;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      children: [
+        Text(
+          'Reservasi tetap menggunakan barber yang dipilih dari dashboard.',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AppColors.royalNavy),
+        ),
+        const SizedBox(height: 12),
+        if (barber == null)
+          _inlineError(
+            _barberAvailabilityMessage ?? 'Barber pilihan belum dapat dipastikan untuk layanan ini. Pilihan tidak diubah otomatis.',
+          )
+        else ...[
+          _buildBarberOption(barber),
+          _buildWeeklySchedule(barber),
+        ],
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: _startBarberChange,
+          icon: const Icon(Icons.swap_horiz_rounded),
+          label: const Text('Ganti Barber'),
+        ),
+      ],
     );
   }
 
@@ -732,6 +941,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
     final requestId = ++_dateAvailabilityRequestId;
     final barbersFuture = widget.customerApiClient.getAvailableBarbers(
       date: date,
+      serviceIds: _selectedServices.keys.toList(growable: false),
     );
     setState(() {
       _selectedDate = date;
@@ -758,7 +968,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           _selectedBarber = null;
           _scheduleFuture = null;
           _step = 1;
-          _barberAvailabilityMessage = 'Barber ini tidak tersedia pada tanggal tersebut. Pilih barber lain.';
+          _barberAvailabilityMessage = _isBarberPinned
+              ? 'Barber pilihan tidak tersedia pada tanggal ini. Ganti Barber hanya jika ingin memilih barber lain.'
+              : 'Barber ini tidak tersedia pada tanggal tersebut. Pilih barber lain.';
         }
       });
     } catch (error) {
@@ -1593,7 +1805,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
         ),
         const SizedBox(height: 8),
         AppButton(
-          label: 'Lanjut pilih barber',
+          label: _isBarberPinned
+              ? 'Lanjut dengan barber pilihan'
+              : 'Lanjut pilih barber',
           onPressed: _selectedServices.isEmpty ? null : _continueToBarbers,
         ),
       ],
@@ -1606,7 +1820,11 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          _selectedBarber == null
+          _isChangingBarber
+              ? 'Pilih barber pengganti yang dapat mengerjakan layanan dipilih.'
+              : _isBarberPinned
+              ? 'Reservasi tetap menggunakan ${_selectedBarber?.fullName ?? 'barber pilihan'}.'
+              : _selectedBarber == null
               ? 'Pilih barber untuk melihat jadwal dan melanjutkan.'
               : 'Jadwal mingguan belum menjamin slot kosong.',
           style: Theme.of(context).textTheme.bodySmall
@@ -1614,8 +1832,15 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
         ),
         const SizedBox(height: 8),
         AppButton(
-          label: 'Lanjut pilih tanggal & jam',
-          onPressed: _selectedBarber == null ? null : _continueToDateTime,
+          label: _isBarberPinned && !_isChangingBarber
+              ? 'Lanjut dengan barber pilihan'
+              : 'Lanjut pilih tanggal & jam',
+          onPressed:
+              _selectedBarber == null ||
+                  _isCheckingBarberAvailability ||
+                  _isChangingBarber
+              ? null
+              : _continueToDateTime,
         ),
       ],
     );

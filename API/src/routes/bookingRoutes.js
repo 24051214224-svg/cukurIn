@@ -6,6 +6,8 @@ const {
   cancelBooking,
   updateBookingStatus,
 } = require("../controllers/bookingController");
+const { confirmCashPayment } = require("../controllers/paymentController");
+const { manualCheckInBooking } = require("../controllers/queueController");
 const {
   authenticateToken,
   authorizeRoles,
@@ -27,6 +29,16 @@ router.patch(
   "/:id/status",
   authorizeRoles("barber", "admin"),
   updateBookingStatus
+);
+router.patch(
+  "/:id/payments/cash/confirm",
+  authorizeRoles("admin"),
+  confirmCashPayment
+);
+router.patch(
+  "/:id/check-in",
+  authorizeRoles("admin"),
+  manualCheckInBooking
 );
 
 module.exports = router;
